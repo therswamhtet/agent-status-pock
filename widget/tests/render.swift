@@ -31,6 +31,37 @@ func stats(_ file: String) -> (full: Int, mid: Int, faint: Int) {
     return (full, mid, faint)
 }
 
+/// Counts non-background pixels in a horizontal strip of the rendered bar.
+/// The offscreen render paints the view 1:1 into a 2x canvas, so fractions
+/// are measured against the view's own width rather than the image width.
+func stripLit(_ file: String, contentWidth: CGFloat, startFraction: CGFloat, endFraction: CGFloat) -> Int {
+    let url = outDir.appendingPathComponent(file)
+    guard let img = NSImage(contentsOfFile: url.path),
+          let tiff = img.tiffRepresentation,
+          let rep = NSBitmapImageRep(data: tiff),
+          let data = rep.bitmapData else {
+        fatalError("unreadable \(file)")
+    }
+    let bpr = rep.bytesPerRow
+    let spp = rep.samplesPerPixel
+    let contentPixels = min(Int(contentWidth), rep.pixelsWide)
+    let startX = Int(CGFloat(contentPixels) * startFraction)
+    let endX = Int(CGFloat(contentPixels) * endFraction)
+    var lit = 0
+    for y in 0..<rep.pixelsHigh {
+        for x in startX..<endX {
+            let offset = y * bpr + x * spp
+            let r = Int(data[offset])
+            let g = Int(data[offset + 1])
+            let b = Int(data[offset + 2])
+            let a = Int(data[offset + spp - 1])
+            guard a > 200 else { continue }
+            if max(r, max(g, b)) > 70 { lit += 1 }
+        }
+    }
+    return lit
+}
+
 func snapshot(_ view: NSView, width: CGFloat, file: String) {
     let frame = NSRect(x: 0, y: 0, width: width, height: 30)
     view.frame = frame
@@ -54,8 +85,58 @@ func snapshot(_ view: NSView, width: CGFloat, file: String) {
     print("wrote dist/\(file)")
 }
 
-func agent(_ a: String, _ n: String, _ s: String, _ c: String, _ st: String, _ l: String, _ la: Double) -> BridgeClient.AgentInfo {
-    BridgeClient.AgentInfo(agent: a, name: n, symbol: s, color: c, status: st, label: l, tool: nil, detail: nil, lastActive: la)
+func agent(_ a: AgentID, _ n: String, _ s: String, _ c: String, _ st: AgentStatus, _ l: String, _ la: Double) -> AgentSnapshot {
+    AgentSnapshot(agent: a, name: n, symbol: s, color: c, status: st, label: l, tool: nil, detail: nil, lastActive: la)
+}
+
+func quota(remaining: Int, stale: Bool,
+           resetsAt: TimeInterval? = Date().timeIntervalSince1970 + 6 * 86_400) -> UsageInfo {
+    UsageInfo(
+        remainingPercent: remaining,
+        usedPercent: 100 - remaining,
+        windowMinutes: 10080,
+        resetsAt: resetsAt,
+        planType: "pro",
+        unlimited: false,
+        stale: stale,
+        source: stale ? "session" : "live",
+        fetchedAt: 0
+    )
+}
+
+func memory(usedGB: Double, percent: Int, pressure: MemoryPressure = .normal) -> MemoryInfo {
+    MemoryInfo(
+        usedBytes: UInt64(usedGB * 1_073_741_824),
+        totalBytes: 34_359_738_368,
+        usedPercent: percent,
+        pressure: pressure
+    )
+}
+
+func assertStableLayout() {
+    let view = StatusView(frame: NSRect(x: 0, y: 0, width: StatusView.preferredWidth, height: 30))
+    let states: [([AgentSnapshot], UsageInfo, MemoryInfo)] = [
+        ([agent(.codex, "Codex", "bolt.fill", "10A37F", .ready, "Codex is ready", 100)], quota(remaining: 20, stale: false), memory(usedGB: 12.4, percent: 68)),
+        ([agent(.claude, "Claude", "sparkles", "D97757", .thinking, "Thinking", 100)], quota(remaining: 20, stale: false), memory(usedGB: 12.4, percent: 68)),
+        ([agent(.claude, "Claude", "sparkles", "D97757", .needsInput, "Agent is asking a question", 100)], quota(remaining: 100, stale: false), memory(usedGB: 30.1, percent: 92, pressure: .critical)),
+        ([agent(.codex, "Codex", "bolt.fill", "10A37F", .ready, "Codex is ready", 100)], quota(remaining: 8, stale: true), memory(usedGB: 9.9, percent: 9)),
+    ]
+    var baseline: [CGFloat]?
+    for (agents, usage, memory) in states {
+        view.apply(agents: agents, usage: usage, memory: memory, cpuPercent: 38)
+        view.needsLayout = true
+        view.layoutSubtreeIfNeeded()
+        let icon = view.subviews.compactMap { $0 as? NSImageView }.first!
+        let labels = view.subviews.compactMap { $0 as? ShimmerLabel }
+        let frames = [icon.frame.minX, labels[0].frame.minX, labels[1].frame.minX, labels[2].frame.minX]
+        if let baseline {
+            precondition(zip(frames, baseline).allSatisfy { abs($0 - $1) < 0.5 },
+                         "layout moved: \(frames) vs \(baseline)")
+        } else {
+            baseline = frames
+        }
+    }
+    print("layout stability: PASSED")
 }
 
 @main
@@ -64,12 +145,13 @@ struct RenderTest {
         guard dlopen(outDir.appendingPathComponent("lib/libPockKit.dylib").path, RTLD_NOW) != nil else {
             fatalError(String(cString: dlerror()))
         }
+        assertStableLayout()
         let statusView = StatusView(frame: NSRect(x: 0, y: 0, width: StatusView.preferredWidth, height: 30))
 
         // Working (shimmering) — Claude editing, Codex idle.
         statusView.apply(agents: [
-            agent("claude", "Claude", "sparkles", "D97757", "working", "Editing code", 100),
-            agent("codex", "Codex", "bolt.fill", "10A37F", "idle", "Waiting for your request", 50),
+            agent(.claude, "Claude", "sparkles", "D97757", .working, "Editing code", 100),
+            agent(.codex, "Codex", "bolt.fill", "10A37F", .idle, "Waiting for your request", 50),
         ])
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         snapshot(statusView, width: StatusView.preferredWidth, file: "render-working.png")
@@ -86,32 +168,88 @@ struct RenderTest {
 
         // Answering (opencode violet).
         statusView.apply(agents: [
-            agent("opencode", "OpenCode", "terminal.fill", "8B5CF6", "answering", "Answering…", 200),
-            agent("claude", "Claude", "sparkles", "D97757", "idle", "Waiting for your request", 100),
+            agent(.opencode, "OpenCode", "terminal.fill", "8B5CF6", .answering, "Answering…", 200),
+            agent(.claude, "Claude", "sparkles", "D97757", .idle, "Waiting for your request", 100),
         ])
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         snapshot(statusView, width: StatusView.preferredWidth, file: "render-answering.png")
 
         // Asking a question (yellow, breathing).
         statusView.apply(agents: [
-            agent("claude", "Claude", "sparkles", "D97757", "needsInput", "Agent is asking a question", 100),
+            agent(.claude, "Claude", "sparkles", "D97757", .needsInput, "Agent is asking a question", 100),
         ])
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         snapshot(statusView, width: StatusView.preferredWidth, file: "render-question.png")
 
         // Ready state.
         statusView.apply(agents: [
-            agent("claude", "Claude", "sparkles", "D97757", "ready", "Claude is ready", 100),
+            agent(.claude, "Claude", "sparkles", "D97757", .ready, "Claude is ready", 100),
         ])
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         snapshot(statusView, width: StatusView.preferredWidth, file: "render-ready.png")
 
         // No agent running.
         statusView.apply(agents: [
-            agent("claude", "Claude", "sparkles", "D97757", "idle", "No agent running", 0),
+            agent(.claude, "Claude", "sparkles", "D97757", .idle, "No agent running", 0),
         ])
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         snapshot(statusView, width: StatusView.preferredWidth, file: "render-noagent.png")
+
+        // Codex quota chip beside the agent status.
+        statusView.apply(agents: [
+            agent(.codex, "Codex", "bolt.fill", "10A37F", .ready, "Codex is ready", 100),
+        ], usage: quota(remaining: 21, stale: false))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        snapshot(statusView, width: StatusView.preferredWidth, file: "render-usage.png")
+
+        // Low headroom (alerting tier), sourced from a recorded snapshot.
+        statusView.apply(agents: [
+            agent(.codex, "Codex", "bolt.fill", "10A37F", .ready, "Codex is ready", 100),
+        ], usage: quota(remaining: 8, stale: true))
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        snapshot(statusView, width: StatusView.preferredWidth, file: "render-usage-low.png")
+
+        // No reading: the right edge must stay clear.
+        statusView.apply(agents: [
+            agent(.codex, "Codex", "bolt.fill", "10A37F", .ready, "Codex is ready", 100),
+        ], usage: nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        snapshot(statusView, width: StatusView.preferredWidth, file: "render-usage-none.png")
+
+        // Memory + quota chips side by side (comfortable RAM).
+        statusView.apply(agents: [
+            agent(.codex, "Codex", "bolt.fill", "10A37F", .ready, "Codex is ready", 100),
+        ], usage: quota(remaining: 21, stale: false),
+           memory: memory(usedGB: 12.4, percent: 62),
+           cpuPercent: 38)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        snapshot(statusView, width: StatusView.preferredWidth, file: "render-memory.png")
+
+        // High memory pressure (red tier).
+        statusView.apply(agents: [
+            agent(.codex, "Codex", "bolt.fill", "10A37F", .ready, "Codex is ready", 100),
+        ], usage: quota(remaining: 21, stale: false),
+           memory: memory(usedGB: 30.1, percent: 92, pressure: .critical),
+           cpuPercent: 72)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        snapshot(statusView, width: StatusView.preferredWidth, file: "render-memory-high.png")
+
+        // Memory only (no quota).
+        statusView.apply(agents: [
+            agent(.codex, "Codex", "bolt.fill", "10A37F", .ready, "Codex is ready", 100),
+        ], usage: nil,
+           memory: memory(usedGB: 18.0, percent: 75, pressure: .warning),
+           cpuPercent: 24)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        snapshot(statusView, width: StatusView.preferredWidth, file: "render-memory-only.png")
+
+        // No memory reading: right side must not invent a chip.
+        statusView.apply(agents: [
+            agent(.codex, "Codex", "bolt.fill", "10A37F", .ready, "Codex is ready", 100),
+        ], usage: quota(remaining: 21, stale: false),
+           memory: nil)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        snapshot(statusView, width: StatusView.preferredWidth, file: "render-memory-none.png")
 
         // Self-checks.
         let sweep = stats("render-working-sweep.png")
@@ -122,7 +260,26 @@ struct RenderTest {
         precondition(sweepBrightness - workingBrightness > 60,
                      "shimmer band does not brighten active text enough")
         precondition(noagent.faint > 150, "no-agent text missing")
+
+        let usageLit = stripLit("render-usage.png", contentWidth: StatusView.preferredWidth, startFraction: 0.80, endFraction: 1.0)
+        let usageLowLit = stripLit("render-usage-low.png", contentWidth: StatusView.preferredWidth, startFraction: 0.80, endFraction: 1.0)
+        let usageNoneLit = stripLit("render-usage-none.png", contentWidth: StatusView.preferredWidth, startFraction: 0.80, endFraction: 1.0)
+        precondition(usageLit > 60, "quota chip missing from the right edge")
+        precondition(usageLowLit > 60, "low-headroom quota chip missing")
+        precondition(usageNoneLit < usageLit / 3, "right edge occupied without a reading")
+
+        // Memory chip: with usage present it sits in the 55–76% slot;
+        // with usage hidden it moves to the right edge.
+        let memLit = stripLit("render-memory.png", contentWidth: StatusView.preferredWidth, startFraction: 0.55, endFraction: 0.76)
+        let memOnlyLit = stripLit("render-memory-only.png", contentWidth: StatusView.preferredWidth, startFraction: 0.80, endFraction: 1.0)
+        let memNoneLit = stripLit("render-memory-none.png", contentWidth: StatusView.preferredWidth, startFraction: 0.55, endFraction: 0.76)
+        precondition(memLit > 40, "memory chip missing beside the quota chip")
+        precondition(memOnlyLit > 40, "memory chip missing when quota is absent")
+        precondition(memNoneLit < memLit / 3, "memory strip occupied without a reading")
+
         print("checks: sweep.band=\(sweepBrightness) working.base=\(workingBrightness) noagent.faint=\(noagent.faint) — PASSED")
+        print("checks: usage.lit=\(usageLit) usageLow.lit=\(usageLowLit) usageNone.lit=\(usageNoneLit) — PASSED")
+        print("checks: memory.lit=\(memLit) memoryOnly.lit=\(memOnlyLit) memoryNone.lit=\(memNoneLit) — PASSED")
 
         print("RENDER TEST DONE")
     }

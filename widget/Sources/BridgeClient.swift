@@ -1,23 +1,9 @@
 import Foundation
 import AppKit
 
+/// Thin HTTP client for AgentBridge. Wire types come from SharedModels
+/// (compiled into this module by build.sh).
 final class BridgeClient {
-
-    struct AgentInfo: Codable {
-        let agent: String
-        let name: String
-        let symbol: String
-        let color: String
-        let status: String
-        let label: String
-        let tool: String?
-        let detail: String?
-        let lastActive: Double
-    }
-
-    struct BridgeState: Codable {
-        let agents: [AgentInfo]
-    }
 
     private let baseURL: URL
     private let session: URLSession
@@ -54,7 +40,6 @@ final class BridgeClient {
 
 enum AgentPrefs {
     static let suiteName = "com.touchbar.agentstatus"
-    static let changedNotification = Notification.Name("AgentTouchBarPreferencesChanged")
 
     static var defaults: UserDefaults {
         return UserDefaults(suiteName: suiteName) ?? .standard
@@ -78,6 +63,22 @@ enum AgentPrefs {
         return defaults.bool(forKey: "shimmerEnabled")
     }
 
+    /// Shows the Codex quota chip beside the agent status. Defaults on;
+    /// set `usageEnabled` to false in the com.touchbar.agentstatus domain
+    /// to hide it.
+    static var usageEnabled: Bool {
+        if defaults.object(forKey: "usageEnabled") == nil { return true }
+        return defaults.bool(forKey: "usageEnabled")
+    }
+
+    /// Shows the system RAM chip left of the quota chip. Defaults on;
+    /// set `memoryEnabled` to false in the com.touchbar.agentstatus domain
+    /// to hide it.
+    static var memoryEnabled: Bool {
+        if defaults.object(forKey: "memoryEnabled") == nil { return true }
+        return defaults.bool(forKey: "memoryEnabled")
+    }
+
     /// always: full ready state, compact: 36pt logo while idle,
     /// active: near-hidden 18pt anchor while idle (keeps Pock expandable).
     static var visibilityMode: String {
@@ -87,18 +88,12 @@ enum AgentPrefs {
     }
 
     static var hasEnabledAgents: Bool {
-        return ["claude", "codex", "opencode"].contains { isAgentEnabled($0) }
+        return AgentID.allCases.contains { isAgentEnabled($0.rawValue) }
     }
 
     static var showOnlyWhileActive: Bool {
         if defaults.object(forKey: "showOnlyWhileActive") == nil { return false }
         return defaults.bool(forKey: "showOnlyWhileActive")
-    }
-
-    /// `hidden` returns the Touch Bar space to neighboring items; `icon`
-    /// keeps a compact 36pt neutral indicator while agents are idle.
-    static var idlePresentation: String {
-        return defaults.string(forKey: "idlePresentation") ?? "hidden"
     }
 }
 

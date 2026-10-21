@@ -54,8 +54,18 @@ public final class AgentTouchBarWidget: NSObject, PKWidget {
 
     private let statusView: StatusView
     private let client = BridgeClient()
-    private var pollTimer: Timer?
-    private var isPolling = false
+    private let stateWatcher = StateFileWatcher()
+    /// Slow HTTP safety net. Stays armed even after the file path works:
+    /// if the DispatchSource ever dies, the bar must not freeze on a stale
+    /// Thinking label.
+    private var fallbackTimer: Timer?
+    private var countdownTimer: Timer?
+    private var isFetching = false
+    private var receivedFromFile = false
+    private var lastFileUpdate: Date?
+
+    /// File delivery is trusted for this long; after that HTTP may override.
+    private let fileFreshWindow: TimeInterval = 15
 
     override public required init() {
         statusView = StatusView(frame: NSRect(x: 0, y: 0, width: StatusView.preferredWidth, height: 30))
@@ -64,43 +74,87 @@ public final class AgentTouchBarWidget: NSObject, PKWidget {
         statusView.onTap = { [weak self] in
             self?.statusView.cycleSelection()
         }
+        stateWatcher.onState = { [weak self] state in
+            guard let self else { return }
+            self.receivedFromFile = true
+            self.lastFileUpdate = Date()
+            self.statusView.apply(agents: state.agents, usage: state.usage, memory: state.memory, cpuPercent: state.cpuPercent)
+        }
         AgentTouchBarWidget.shared = self
     }
 
     // MARK: Lifecycle
 
     @objc public func viewWillAppear() {
-        startPolling()
+        startUpdates()
     }
 
     @objc public func viewDidDisappear() {
-        stopPolling()
+        stopUpdates()
     }
 
-    private func startPolling() {
-        guard pollTimer == nil else { return }
-        let timer = Timer(timeInterval: 0.3, repeats: true) { [weak self] _ in
-            self?.poll()
+    private func startUpdates() {
+        stateWatcher.start()
+        startFallback()
+        startCountdown()
+        // One immediate HTTP fetch so the bar is not blank before the first
+        // file write or if the bridge predates state-file publishing.
+        fetchOverHTTP()
+    }
+
+    private func stopUpdates() {
+        stateWatcher.stop()
+        stopFallback()
+        stopCountdown()
+    }
+
+    private func startFallback() {
+        guard fallbackTimer == nil else { return }
+        let timer = Timer(timeInterval: 10.0, repeats: true) { [weak self] _ in
+            self?.fetchOverHTTP()
         }
         RunLoop.main.add(timer, forMode: .common)
-        pollTimer = timer
-        poll()
+        fallbackTimer = timer
     }
 
-    private func stopPolling() {
-        pollTimer?.invalidate()
-        pollTimer = nil
+    private func stopFallback() {
+        fallbackTimer?.invalidate()
+        fallbackTimer = nil
     }
 
-    private func poll() {
-        guard !isPolling else { return }
-        isPolling = true
+    private func startCountdown() {
+        guard countdownTimer == nil else { return }
+        let timer = Timer(timeInterval: 60.0, repeats: true) { [weak self] _ in
+            self?.statusView.refreshCountdown()
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        countdownTimer = timer
+    }
+
+    private func stopCountdown() {
+        countdownTimer?.invalidate()
+        countdownTimer = nil
+    }
+
+    private func fetchOverHTTP() {
+        guard !isFetching else { return }
+        if receivedFromFile, let last = lastFileUpdate, Date().timeIntervalSince(last) < fileFreshWindow {
+            return
+        }
+        isFetching = true
         client.fetchState { [weak self] state in
             DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.isPolling = false
-                if let state = state {
-                    self.statusView.apply(agents: state.agents)
+                guard let self else { return }
+                self.isFetching = false
+                guard let state else { return }
+                // Prefer the file path while it is delivering; fall back to
+                // HTTP when it has gone quiet so a dead watcher cannot pin
+                // an old Thinking label forever.
+                let fileFresh = self.lastFileUpdate.map {
+                    Date().timeIntervalSince($0) < self.fileFreshWindow
+                } ?? false
+                if !self.receivedFromFile || !fileFresh {
+                    self.statusView.apply(agents: state.agents, usage: state.usage, memory: state.memory, cpuPercent: state.cpuPercent)
                 }
             }
         }
