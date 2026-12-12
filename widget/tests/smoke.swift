@@ -17,15 +17,19 @@ let dist = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).append
 //    Pock's executable resolves these via @executable_path/../Frameworks;
 //    a standalone test process must dlopen them manually, in order.
 let pockFrameworks = "/Applications/Pock.app/Contents/Frameworks"
-for name in ["TinyConstraints.framework/Versions/A/TinyConstraints",
-             "PockKit.framework/Versions/A/PockKit"] {
-    let path = "\(pockFrameworks)/\(name)"
-    guard FileManager.default.fileExists(atPath: path),
-          dlopen(path, RTLD_NOW) != nil else {
-        fatalError("failed to dlopen \(name): \(String(cString: dlerror()))")
+let installed = FileManager.default.fileExists(atPath: "/Applications/Pock.app")
+let libraries = installed ? [
+    pockFrameworks + "/TinyConstraints.framework/Versions/A/TinyConstraints",
+    pockFrameworks + "/PockKit.framework/Versions/A/PockKit"
+] : [dist.appendingPathComponent("lib/libPockKit.dylib").path]
+for path in libraries {
+    guard dlopen(path, RTLD_NOW | RTLD_GLOBAL) != nil else {
+        let reason = dlerror().map { String(cString: $0) } ?? "unknown loader error"
+        fatalError("failed to load \(path): \(reason)")
     }
 }
-print("1. Pock's frameworks loaded (TinyConstraints + PockKit)")
+print(installed ? "1. Pock frameworks loaded" : "1. Testing with vendored PockKit")
+_ = NSApplication.shared
 
 // 2. Load the widget bundle the same way Pock's WidgetsLoader does.
 let requestedBundle = CommandLine.arguments.dropFirst().first ?? "AgentTouchBar.pock"
@@ -66,4 +70,4 @@ guard let label = widget.value(forKey: "customizationLabel") as? String else {
 }
 print("   customizationLabel: \(label)")
 
-print("PRODUCTION LOAD TEST PASSED")
+print(installed ? "PRODUCTION LOAD TEST PASSED" : "VENDORED LOAD TEST PASSED")
