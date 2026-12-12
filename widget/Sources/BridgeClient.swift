@@ -23,19 +23,26 @@ final class BridgeClient {
     private let session: URLSession
 
     init() {
-        let env = ProcessInfo.processInfo.environment
-        let urlString = env["AGENTBRIDGE_URL"] ?? "http://127.0.0.1:3939"
-        baseURL = URL(string: urlString) ?? URL(string: "http://127.0.0.1:3939")!
+        let port = UInt16(ProcessInfo.processInfo.environment["AGENTBRIDGE_PORT"] ?? "3939") ?? 3939
+        baseURL = URL(string: "http://127.0.0.1:\(port)")!
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 2.0
         config.timeoutIntervalForResource = 3.0
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
-        session = URLSession(configuration: config)
+        config.connectionProxyDictionary = [:]
+        session = URLSession(configuration: config, delegate: LocalOnlyDelegate(), delegateQueue: nil)
     }
 
     func fetchState(completion: @escaping (BridgeState?) -> Void) {
         let url = baseURL.appendingPathComponent("/v1/state")
         var request = URLRequest(url: url)
+        let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".agentbridge/token")
+        guard let token = try? String(contentsOf: file, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines), token.count == 64 else {
+            completion(nil)
+            return
+        }
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.httpMethod = "GET"
         request.timeoutInterval = 2.0
         session.dataTask(with: request) { data, response, error in
@@ -115,5 +122,15 @@ extension NSColor {
             blue: CGFloat(value & 0xFF) / 255,
             alpha: 1
         )
+    }
+}
+
+
+private final class LocalOnlyDelegate: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
     }
 }

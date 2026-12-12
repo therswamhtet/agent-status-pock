@@ -5,6 +5,7 @@ import Foundation
 struct HTTPRequest {
     var method: String = "GET"
     var path: String = "/"
+    var authorization = ""
     var body: Data = Data()
 
     func jsonBody() -> [String: Any]? {
@@ -16,6 +17,14 @@ struct HTTPRequest {
 // MARK: - HTTP server (POSIX sockets, thread-per-connection)
 
 final class HTTPServer: @unchecked Sendable {
+
+    private let authorization: String? = {
+        let file = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".agentbridge/token")
+        let value = ProcessInfo.processInfo.environment["AGENTBRIDGE_TEST_TOKEN"]
+            ?? (try? String(contentsOf: file, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let token = value, token.count == 64 else { return nil }
+        return "Bearer " + token
+    }()
 
     private let hub: AgentHub
     private let port: UInt16
@@ -108,6 +117,9 @@ final class HTTPServer: @unchecked Sendable {
         var contentLength = 0
         for line in lines.dropFirst() {
             let kv = line.split(separator: ":", maxSplits: 1)
+            if kv.count == 2, kv[0].lowercased() == "authorization" {
+                request.authorization = kv[1].trimmingCharacters(in: .whitespaces)
+            }
             if kv.count == 2, kv[0].trimmingCharacters(in: .whitespaces).lowercased() == "content-length" {
                 contentLength = Int(kv[1].trimmingCharacters(in: .whitespaces)) ?? 0
             }
@@ -131,6 +143,12 @@ final class HTTPServer: @unchecked Sendable {
     private func route(_ request: HTTPRequest, fd: Int32) {
         let path = request.path.split(separator: "?").first.map(String.init) ?? request.path
 
+        if path != "/v1/health" {
+            guard let expected = authorization, request.authorization == expected else {
+                writeResponse(fd, status: 401, json: ["error": "unauthorized"])
+                return
+            }
+        }
         switch (request.method, path) {
         case ("GET", "/v1/health"):
             writeResponse(fd, status: 200, json: ["ok": true])
@@ -175,6 +193,7 @@ final class HTTPServer: @unchecked Sendable {
         let reason: String
         switch status {
         case 200: reason = "OK"
+        case 401: reason = "Unauthorized"
         case 400: reason = "Bad Request"
         case 404: reason = "Not Found"
         default: reason = "OK"

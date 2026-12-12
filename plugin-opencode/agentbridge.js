@@ -4,17 +4,30 @@
 // Status-only: opencode has no wired permission hook, so Touch Bar
 // permission approval is not supported for opencode yet.
 
-const url = process.env.AGENTBRIDGE_URL || "http://127.0.0.1:3939"
+import { readFile } from "node:fs/promises"
+import { homedir } from "node:os"
+import { request } from "node:http"
 
 const throttleState = {}
 
-async function post(payload) {
-  payload.ts = Date.now() / 1000
-  await fetch(`${url}/v1/event`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload),
-  }).catch(() => {})
+async function post({agent, event, tool}) {
+  const token = await readFile(homedir() + "/.agentbridge/token", "utf8").catch(() => "")
+  if (!/^[a-f0-9]{64}$/.test(token.trim())) return
+  const port = Number(process.env.AGENTBRIDGE_PORT || 3939)
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return
+  const body = JSON.stringify({agent, event, tool, ts: Date.now() / 1000})
+  await new Promise(resolve => {
+    const req = request({
+      hostname: "127.0.0.1", port, path: "/v1/event", method: "POST",
+      agent: false, headers: {
+        "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body),
+        Authorization: "Bearer " + token.trim(),
+      },
+    }, res => { res.resume(); resolve() })
+    req.on("error", () => resolve())
+    req.setTimeout(500, () => req.destroy())
+    req.end(body)
+  })
 }
 
 async function throttled(key, payload, ms = 1200) {
@@ -43,9 +56,9 @@ export const AgentBridge = async () => {
       } else if (type === "session.error") {
         post({ agent: "opencode", event: "stop" })
       } else if (type === "file.edited") {
-        post({ agent: "opencode", event: "tool_start", tool: "edit", detail: props.file ?? "" })
+        post({ agent: "opencode", event: "tool_start", tool: "edit" })
       } else if (type === "command.executed") {
-        post({ agent: "opencode", event: "tool_start", tool: "bash", detail: props.arguments ?? props.name ?? "" })
+        post({ agent: "opencode", event: "tool_start", tool: "bash" })
       } else if (type === "message.part.updated") {
         const part = props.part
         if (part?.type === "text") {
@@ -65,23 +78,11 @@ export const AgentBridge = async () => {
     "session.error": async () => {
       await post({ agent: "opencode", event: "stop" })
     },
-    "tool.execute.before": async (input, output) => {
-      const args = output?.args ?? input?.args ?? {}
-      let detail = ""
-      if (typeof args.command === "string") {
-        detail = args.command.slice(0, 140)
-      } else if (typeof args.filePath === "string") {
-        detail = args.filePath.slice(0, 140)
-      } else if (typeof args.pattern === "string") {
-        detail = args.pattern.slice(0, 140)
-      } else if (Object.keys(args).length > 0) {
-        detail = JSON.stringify(args).slice(0, 140)
-      }
+    "tool.execute.before": async (input) => {
       await post({
         agent: "opencode",
         event: "tool_start",
         tool: input?.tool ?? "tool",
-        detail,
       })
     },
     "tool.execute.after": async () => {

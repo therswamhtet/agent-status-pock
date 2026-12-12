@@ -18,6 +18,8 @@ final class ShimmerLabel: NSView {
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        // Install text layers immediately, even before AppKit attaches a window.
+        layer = CALayer()
         wantsLayer = true
 
         let scale = NSScreen.main?.backingScaleFactor ?? 2

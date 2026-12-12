@@ -1,6 +1,7 @@
 #!/bin/bash
 # Installs Agent Status from GitHub, a release bundle, or a source checkout.
 set -Eeuo pipefail
+umask 077
 
 REPOSITORY="therswamhtet/agent-status-pock"
 SCRIPT_PATH="${BASH_SOURCE[0]:-}"
@@ -29,20 +30,25 @@ if [[ -z "$ROOT" ]]; then
     TMP_DIR="$(mktemp -d)"
     trap 'rm -rf "$TMP_DIR"' EXIT
     ARCHIVE="$TMP_DIR/download.zip"
-    URL="$(curl --fail --silent --show-error --retry 3 \
+    ASSET="$(curl --fail --silent --show-error --retry 3 \
         -H "Accept: application/vnd.github+json" \
         "https://api.github.com/repos/$REPOSITORY/releases/latest" | python3 -c '
 import json, sys
 assets = json.load(sys.stdin).get("assets", [])
-matches = [asset["browser_download_url"] for asset in assets
+matches = [asset for asset in assets
            if asset.get("name", "").endswith("-ready.zip")]
 if not matches:
     raise SystemExit("No ready-to-use release asset was found.")
-print(next((url for url in matches if url.endswith("agent-status-pock-ready.zip")), matches[0]))
+asset = next((a for a in matches if a["name"] == "agent-status-pock-ready.zip"), matches[0])
+print(asset["browser_download_url"], asset["digest"])
 ')" || die "Could not resolve the latest release."
+    read -r URL DIGEST <<< "$ASSET"
+    [[ "$URL" == "https://github.com/$REPOSITORY/releases/download/"* ]] || die "Unexpected release URL."
     echo "==> Downloading the latest Agent Status release"
     curl --fail --location --silent --show-error --retry 3 --output "$ARCHIVE" "$URL" \
         || die "Could not download $URL. Check that the repository has a published release."
+    ACTUAL="$(shasum -a 256 "$ARCHIVE" | cut -d " " -f 1)"
+    [[ "$DIGEST" == "sha256:$ACTUAL" ]] || die "Release checksum mismatch. Installation stopped."
     unzip -q "$ARCHIVE" -d "$TMP_DIR"
     BUNDLES=("$TMP_DIR"/agent-status-pock-*/)
     [[ ${#BUNDLES[@]} -eq 1 && -f "${BUNDLES[0]}/install.sh" ]] \
@@ -63,6 +69,13 @@ echo "==> Building bridge"
 
 echo "==> Installing to $INSTALL_DIR"
 mkdir -p "$INSTALL_DIR/bin" "$INSTALL_DIR/hooks" "$INSTALL_DIR/logs"
+chmod 700 "$INSTALL_DIR" "$INSTALL_DIR/logs"
+if [[ ! -f "$INSTALL_DIR/token" ]]; then
+    python3 -c 'import secrets, sys; open(sys.argv[1], "x").write(secrets.token_hex(32))' "$INSTALL_DIR/token"
+fi
+chmod 600 "$INSTALL_DIR/token"
+grep -Eq '^[a-f0-9]{64}$' "$INSTALL_DIR/token" || die "Invalid local AgentBridge key."
+
 cp "$ROOT/bridge/.build/release/AgentBridge" "$INSTALL_DIR/bin/agentbridge"
 cp "$ROOT/hooks/agentbridge-hook.py" "$HOOK_PATH"
 cp "$ROOT/uninstall.sh" "$INSTALL_DIR/uninstall.sh"
@@ -122,7 +135,7 @@ for event, entries in snippet["hooks"].items():
             hooks[event].append(entry)
 os.makedirs(os.path.dirname(settings_path), exist_ok=True)
 temp_path = settings_path + ".tmp-agentbridge"
-with open(temp_path, "w") as f:
+with open(temp_path, "x") as f:
     json.dump(settings, f, indent=2)
     f.write("\n")
 os.replace(temp_path, settings_path)
@@ -152,7 +165,7 @@ for event, entries in template["hooks"].items():
             events[event].append(entry)
 os.makedirs(os.path.dirname(path), exist_ok=True)
 temp_path = path + ".tmp-agentbridge"
-with open(temp_path, "w") as f:
+with open(temp_path, "x") as f:
     json.dump(hooks, f, indent=2)
     f.write("\n")
 os.replace(temp_path, path)

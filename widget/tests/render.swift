@@ -45,9 +45,23 @@ func snapshot(_ view: NSView, width: CGFloat, file: String) {
     let ctx = NSGraphicsContext(bitmapImageRep: rep)!
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = ctx
-    NSColor(calibratedRed: 0.15, green: 0.15, blue: 0.16, alpha: 1).setFill()
+    NSColor.black.setFill()
     NSRect(x: 0, y: 0, width: width * 2, height: 60).fill()
-    view.cacheDisplay(in: view.bounds, to: rep)
+    // Snapshot model layers after layout, independent of the display clock.
+    if file.hasPrefix("render-working") {
+        guard let label = view.subviews.compactMap({ $0 as? ShimmerLabel }).first,
+              label.isActive else { fatalError("Expected a shimmering working label") }
+        guard let mask = label.layer?.sublayers?.compactMap({ $0.mask }).first else {
+            fatalError("Missing gradient mask on label with \(label.layer?.sublayers?.count ?? 0) layers")
+        }
+        precondition(mask.animation(forKey: "shimmerSweep") != nil, "Sweep animation missing")
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        mask.position.x = file.contains("sweep") ? 0 : -mask.bounds.width
+        CATransaction.commit()
+    }
+    ctx.cgContext.scaleBy(x: 2, y: 2)
+    view.layer!.render(in: ctx.cgContext)
     NSGraphicsContext.restoreGraphicsState()
     guard let data = rep.representation(using: .png, properties: [:]) else { fatalError("no data") }
     try! data.write(to: outDir.appendingPathComponent(file))
@@ -64,7 +78,14 @@ struct RenderTest {
         guard dlopen(outDir.appendingPathComponent("lib/libPockKit.dylib").path, RTLD_NOW) != nil else {
             fatalError(String(cString: dlerror()))
         }
+        _ = NSApplication.shared
+        AgentPrefs.defaults.register(defaults: ["visibilityMode": "always", "shimmerEnabled": true])
         let statusView = StatusView(frame: NSRect(x: 0, y: 0, width: StatusView.preferredWidth, height: 30))
+
+        let window = NSWindow(contentRect: statusView.frame, styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        window.contentView = statusView
+        defer { window.orderOut(nil) }
 
         // Working (shimmering) — Claude editing, Codex idle.
         statusView.apply(agents: [
@@ -74,14 +95,6 @@ struct RenderTest {
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         snapshot(statusView, width: StatusView.preferredWidth, file: "render-working.png")
 
-        // Manually center the shimmer band over the text.
-        if let label = statusView.subviews.compactMap({ $0 as? ShimmerLabel }).first,
-           let bright = label.layer?.sublayers?.last, let mask = bright.mask {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            mask.position = CGPoint(x: 0, y: label.bounds.midY)
-            CATransaction.commit()
-        }
         snapshot(statusView, width: StatusView.preferredWidth, file: "render-working-sweep.png")
 
         // Answering (opencode violet).
@@ -120,8 +133,8 @@ struct RenderTest {
         let sweepBrightness = sweep.full + sweep.mid
         let workingBrightness = working.full + working.mid
         precondition(sweepBrightness - workingBrightness > 60,
-                     "shimmer band does not brighten active text enough")
-        precondition(noagent.faint > 150, "no-agent text missing")
+                     "brightness check failed: sweep=\(sweepBrightness), base=\(workingBrightness), idle=\(noagent.faint)")
+        precondition(noagent.faint > 150, "no-agent text missing: \(noagent)")
         print("checks: sweep.band=\(sweepBrightness) working.base=\(workingBrightness) noagent.faint=\(noagent.faint) — PASSED")
 
         print("RENDER TEST DONE")

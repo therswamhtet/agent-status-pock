@@ -11,45 +11,26 @@ import json
 import os
 import time
 import sys
-import urllib.request
+import http.client
+from pathlib import Path
 
-BRIDGE = os.environ.get("AGENTBRIDGE_URL", "http://127.0.0.1:3939")
 
-
-def post_json(url, payload, timeout=1.0):
-    req = urllib.request.Request(
-        url,
-        data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"},
-    )
+def fire_and_forget(payload):
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode() or "{}")
-    except Exception:
-        return None
-
-
-def stamp(payload):
-    payload["ts"] = time.time_ns() / 1e9
-    return payload
-
-
-def fire_and_forget(raw_payload):
-    payload = stamp(raw_payload)
-    post_json(BRIDGE + "/v1/event", payload, timeout=0.25)
-
-
-def summarize(tool_name, tool_input):
-    if not isinstance(tool_input, dict):
-        return None
-    parts = []
-    for key in ("command", "file_path", "pattern", "query", "description",
-                "prompt", "path", "url", "subagent_type", "agent_type"):
-        value = tool_input.get(key)
-        if isinstance(value, str) and value.strip():
-            parts.append(value)
-    text = " | ".join(parts) if parts else json.dumps(tool_input)
-    return text[:140]
+        token = (Path.home() / ".agentbridge/token").read_text().strip()
+        if len(token) != 64:
+            return
+        port = int(os.environ.get("AGENTBRIDGE_PORT", "3939"))
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=0.25)
+        try:
+            payload["ts"] = time.time_ns() / 1e9
+            conn.request("POST", "/v1/event", json.dumps(payload),
+                         {"Content-Type": "application/json", "Authorization": "Bearer " + token})
+            conn.getresponse().close()
+        finally:
+            conn.close()
+    except (OSError, ValueError, http.client.HTTPException):
+        return
 
 
 def main():
@@ -61,7 +42,6 @@ def main():
 
     event = data.get("hook_event_name", "")
     tool_name = data.get("tool_name", "")
-    tool_input = data.get("tool_input", {})
 
     if event == "PreToolUse":
         if tool_name == "AskUserQuestion":
@@ -72,11 +52,12 @@ def main():
                 "agent": agent,
                 "event": "tool_start",
                 "tool": tool_name,
-                "detail": summarize(tool_name, tool_input),
             })
     elif event == "MessageDisplay":
         fire_and_forget({"agent": agent, "event": "answering"})
-    elif event in ("PostToolUse", "PostToolUseFailure", "UserPromptSubmit",
+    elif event == "UserPromptSubmit":
+        fire_and_forget({"agent": agent, "event": "prompt"})
+    elif event in ("PostToolUse", "PostToolUseFailure",
                    "SubagentStart", "SubagentStop", "PreCompact", "PostCompact"):
         fire_and_forget({"agent": agent, "event": "thinking"})
     elif event == "SessionStart":
@@ -93,8 +74,7 @@ def main():
         elif "idle" in notification_type or "completed" in notification_type:
             fire_and_forget({"agent": agent, "event": "ready"})
         else:
-            fire_and_forget({"agent": agent, "event": "notification",
-                             "detail": (data.get("message") or notification_type)[:120]})
+            fire_and_forget({"agent": agent, "event": "notification"})
 
 
 if __name__ == "__main__":

@@ -103,6 +103,19 @@ runs as a per-user macOS LaunchAgent from `~/.agentbridge`.
 | Question alert | Yes | Yes | Not yet |
 | Idle and ready | Yes | Yes | Yes |
 
+## Privacy and upgrades
+
+Install the daemon, hooks and widget together and restart Pock and agent sessions.
+Older components cannot access authenticated endpoints. The installer creates
+a private key at `~/.agentbridge/token`. Keep it private. Local processes running
+as your user can still read it. Health checks remain public on loopback.
+Use AGENTBRIDGE_PORT for custom ports. Remote AGENTBRIDGE_URL overrides are ignored.
+
+The bundled hooks send status and tool names without command arguments, prompts,
+file paths or notification text. The bridge no longer writes event history.
+Upgrades leave any old `~/.agentbridge/logs/events.log` untouched. It may contain
+sensitive text. Remove it if you no longer need it.
+
 ## Configuration
 
 Widget preferences are available in **Pock > Manage Widgets > Agent Status**.
