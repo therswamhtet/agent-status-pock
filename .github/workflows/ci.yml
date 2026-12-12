@@ -15,7 +15,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Validate shell scripts
-        run: bash -n install.sh uninstall.sh scripts/*.sh widget/build.sh
+        run: |
+          for script in install.sh uninstall.sh scripts/*.sh widget/build.sh; do
+            bash -n "$script"
+          done
       - name: Run test suite
         run: make test
       - name: Build release bundle
@@ -30,4 +33,6 @@ jobs:
           test -x "$bundle/uninstall.sh"
           test -x "$bundle/bin/agentbridge"
           test -d "$bundle/AgentTouchBar.pock"
-          bash -n "$bundle/install.sh" "$bundle/uninstall.sh" "$bundle/scripts/install-release.sh"
+          for script in "$bundle/install.sh" "$bundle/uninstall.sh" "$bundle/scripts/install-release.sh"; do
+            bash -n "$script"
+          done

@@ -126,21 +126,6 @@ final class AgentHub: @unchecked Sendable {
         return enabledAgents[agent] ?? true
     }
 
-    private func log(_ message: String) {
-        let logDir = (FileManager.default.homeDirectoryForCurrentUser.path as NSString)
-            .appendingPathComponent(".agentbridge/logs")
-        try? FileManager.default.createDirectory(atPath: logDir, withIntermediateDirectories: true)
-        let path = (logDir as NSString).appendingPathComponent("events.log")
-        let line = "\(ISO8601DateFormatter().string(from: Date())) \(message)\n"
-        if let handle = FileHandle(forWritingAtPath: path) {
-            handle.seekToEndOfFile()
-            handle.write(line.data(using: .utf8) ?? Data())
-            try? handle.close()
-        } else {
-            try? line.write(toFile: path, atomically: true, encoding: .utf8)
-        }
-    }
-
     // MARK: Events
 
     func record(event: String, agent: AgentID, tool: String?, detail: String?, ts: Double?) {
@@ -148,7 +133,6 @@ final class AgentHub: @unchecked Sendable {
 
         guard isEnabled(agent) else {
             lock.unlock()
-            log("[bridge] dropped event '\(event)' from disabled agent \(agent.rawValue)")
             return
         }
 
@@ -158,7 +142,6 @@ final class AgentHub: @unchecked Sendable {
         let eventTime = ts ?? Date().timeIntervalSince1970
         if let last = lastEventAt[agent], eventTime < last - staleTolerance {
             lock.unlock()
-            log("[\(agent.rawValue)] dropped stale event '\(event)'")
             return
         }
         lastEventAt[agent] = eventTime
@@ -175,7 +158,6 @@ final class AgentHub: @unchecked Sendable {
             heldEvent[agent] = HeldEvent(event: event, tool: tool, detail: detail, ts: eventTime)
             let wait = toolDisplayDwell - (now - setAt)
             lock.unlock()
-            log("[\(agent.rawValue)] holding '\(event)' for \(String(format: "%.2f", wait))s (tool dwell)")
             if shouldSchedule {
                 DispatchQueue.global().asyncAfter(deadline: .now() + wait) { [weak self] in
                     self?.applyHeldEvent(for: agent)
@@ -212,6 +194,9 @@ final class AgentHub: @unchecked Sendable {
             status: .idle, label: "No agent running", tool: nil, detail: nil, lastActive: 0, transientUntil: nil
         )
         let now = Date().timeIntervalSince1970
+        // Ignore bookkeeping after Stop, but always accept a real new prompt.
+        if event == "thinking", status.status == .responseReady,
+           let until = status.transientUntil, until > now { return }
         status.lastActive = now
 
         // Keep needsInput sticky: while a question is on the Touch Bar,
@@ -232,7 +217,7 @@ final class AgentHub: @unchecked Sendable {
             status.detail = nil
             status.transientUntil = now + 3
 
-        case "thinking":
+        case "thinking", "prompt":
             status.status = .thinking
             status.label = "Thinking"
             status.tool = nil
@@ -293,7 +278,6 @@ final class AgentHub: @unchecked Sendable {
             labelSetAt[agent] = Date().timeIntervalSince1970
         }
         statuses[agent] = status
-        log("[\(agent.rawValue)] \(event) tool=\(tool ?? "-") detail=\((detail ?? "-").prefix(60))")
     }
 
     func snapshot() -> BridgeState {
@@ -328,6 +312,13 @@ final class AgentHub: @unchecked Sendable {
                    now - s.lastActive > 45 {
                     s.status = .ready
                     s.label = "\(s.name) is ready"
+                    s.tool = nil
+                    s.detail = nil
+                    s.transientUntil = nil
+                }
+                if s.status == .ready, now - s.lastActive > 600 {
+                    s.status = .idle
+                    s.label = "No agent running"
                     s.tool = nil
                     s.detail = nil
                     s.transientUntil = nil

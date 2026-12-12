@@ -3,6 +3,7 @@
 # Pock widgets + agent hooks (Claude Code, Codex CLI, OpenCode).
 # No compiler required, everything is prebuilt.
 set -Eeuo pipefail
+umask 077
 
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 if [[ ! -d "$ROOT/AgentTouchBar.pock" && -d "$ROOT/../AgentTouchBar.pock" ]]; then
@@ -26,6 +27,13 @@ command -v curl >/dev/null 2>&1 || die "curl is required to verify AgentBridge."
 
 echo "==> Installing bridge to $INSTALL_DIR"
 mkdir -p "$INSTALL_DIR/bin" "$INSTALL_DIR/hooks" "$INSTALL_DIR/logs"
+chmod 700 "$INSTALL_DIR" "$INSTALL_DIR/logs"
+if [[ ! -f "$INSTALL_DIR/token" ]]; then
+    python3 -c 'import secrets, sys; open(sys.argv[1], "x").write(secrets.token_hex(32))' "$INSTALL_DIR/token"
+fi
+chmod 600 "$INSTALL_DIR/token"
+grep -Eq '^[a-f0-9]{64}$' "$INSTALL_DIR/token" || die "Invalid local AgentBridge key."
+
 cp "$ROOT/bin/agentbridge" "$INSTALL_DIR/bin/agentbridge"
 cp "$ROOT/hooks/agentbridge-hook.py" "$HOOK_PATH"
 cp "$ROOT/uninstall.sh" "$INSTALL_DIR/uninstall.sh"
@@ -88,7 +96,7 @@ for event, entries in snippet["hooks"].items():
             hooks[event].append(entry)
 os.makedirs(os.path.dirname(settings_path), exist_ok=True)
 temp_path = settings_path + ".tmp-agentbridge"
-with open(temp_path, "w") as f:
+with open(temp_path, "x") as f:
     json.dump(settings, f, indent=2)
     f.write("\n")
 os.replace(temp_path, settings_path)
@@ -116,7 +124,7 @@ for event, entries in template["hooks"].items():
             events[event].append(entry)
 os.makedirs(os.path.dirname(path), exist_ok=True)
 temp_path = path + ".tmp-agentbridge"
-with open(temp_path, "w") as f:
+with open(temp_path, "x") as f:
     json.dump(hooks, f, indent=2)
     f.write("\n")
 os.replace(temp_path, path)
