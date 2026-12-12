@@ -50,8 +50,11 @@ func snapshot(_ view: NSView, width: CGFloat, file: String) {
     // Snapshot model layers after layout, independent of the display clock.
     if file.hasPrefix("render-working") {
         guard let label = view.subviews.compactMap({ $0 as? ShimmerLabel }).first,
-              label.isActive, let mask = label.layer?.sublayers?.last?.mask,
-              mask.animation(forKey: "shimmerSweep") != nil else { fatalError("No active shimmer") }
+              label.isActive else { fatalError("Expected a shimmering working label") }
+        guard let mask = label.layer?.sublayers?.compactMap({ $0.mask }).first else {
+            fatalError("Missing gradient mask on label with \(label.layer?.sublayers?.count ?? 0) layers")
+        }
+        precondition(mask.animation(forKey: "shimmerSweep") != nil, "Sweep animation missing")
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         mask.position.x = file.contains("sweep") ? 0 : -mask.bounds.width
@@ -78,6 +81,11 @@ struct RenderTest {
         _ = NSApplication.shared
         AgentPrefs.defaults.register(defaults: ["visibilityMode": "always", "shimmerEnabled": true])
         let statusView = StatusView(frame: NSRect(x: 0, y: 0, width: StatusView.preferredWidth, height: 30))
+
+        let window = NSWindow(contentRect: statusView.frame, styleMask: .borderless,
+                              backing: .buffered, defer: false)
+        window.contentView = statusView
+        defer { window.orderOut(nil) }
 
         // Working (shimmering) — Claude editing, Codex idle.
         statusView.apply(agents: [

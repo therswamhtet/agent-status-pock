@@ -318,6 +318,7 @@ final class AgentHub: @unchecked Sendable {
                 }
                 if s.status == .ready, now - s.lastActive > 600 {
                     s.status = .idle
+                    s.lastActive = 0
                     s.label = "No agent running"
                     s.tool = nil
                     s.detail = nil
