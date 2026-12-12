@@ -21,26 +21,31 @@
   <a href="LICENSE"><img src="https://img.shields.io/github/license/therswamhtet/agent-status-pock" alt="MIT license"></a>
 </p>
 
+[Download v2.4.0 for Mac](https://github.com/therswamhtet/agent-status-pock/releases/download/v2.4.0/agent-status-pock-2.4.0-ready.zip) · [Release notes and checksum](https://github.com/therswamhtet/agent-status-pock/releases/tag/v2.4.0) · [Troubleshooting](#troubleshooting)
+
+## What's new in v2.4.0
+
+- The bridge no longer saves a history of agent activity. The widget and hooks use a private key to communicate on your Mac.
+- **Response ready** stays visible through background activity after an answer. A new prompt starts the next turn immediately.
+- A **Ready** status clears after ten minutes without activity, even if the agent closed without sending a final update.
+
 ## Install
 
-Requirements: macOS 15 or newer, a MacBook Pro with a Touch Bar,
-[Pock](https://pock.app) 0.9.0-22 or later, and Python 3. Python is used only to
-merge agent hook settings; it is available with Xcode Command Line Tools or
-from [python.org](https://www.python.org/downloads/macos/).
+You'll need a MacBook Pro with a Touch Bar, macOS 15 or later, [Pock](https://pock.app) 0.9.0-22 or later, and [Python 3](https://www.python.org/downloads/macos/) for installation and the Claude Code and Codex hooks. The download supports Intel and Apple silicon.
 
-Run one command in Terminal. It downloads the latest prebuilt universal release,
-installs the widget and local bridge, configures **Claude Code, Codex CLI, and
-OpenCode**, and verifies that the bridge started:
+**Upgrading from v2.3.0 or earlier?** Run the installer again to update the widget, bridge and hooks together. Older components can't authenticate with the new bridge. Restart Pock and your agent sessions afterward. [Review what happens to older logs](#privacy-and-upgrades).
+
+### One-command installation
+
+Paste this command into Terminal. It downloads the latest prebuilt ZIP, checks its SHA-256 checksum against GitHub's release information, installs the components and checks that the bridge started.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/therswamhtet/agent-status-pock/main/install.sh | bash
 ```
 
-The prebuilt release does not compile project code or require `sudo`. The
-installer only writes to your home directory and preserves existing agent
-configuration.
+The prebuilt version needs no compiler or administrator password. The installer adds a background service to your account and updates the Claude Code, Codex CLI and OpenCode integrations. Back up any custom hook settings first.
 
-After installation:
+### Finish setup
 
 1. Relaunch Pock from its menu bar icon.
 2. Open **Customize Pock** and drag **Agent Status** into the Touch Bar.
@@ -65,7 +70,9 @@ Install Agent Status from this repository using its documented one-command insta
 
 Download `agent-status-pock-<version>-ready.zip` from the
 [latest release](https://github.com/therswamhtet/agent-status-pock/releases/latest),
-extract it, and run `./install.sh`. To build locally instead:
+unzip it, and run `./install.sh` in Terminal from the extracted folder. Then [finish setup](#finish-setup).
+
+To build from source on macOS with Xcode Command Line Tools and Python 3, run the following commands.
 
 ```bash
 git clone https://github.com/therswamhtet/agent-status-pock.git
@@ -73,7 +80,7 @@ cd agent-status-pock
 ./install.sh
 ```
 
-A source build requires Xcode Command Line Tools and Python 3.
+After the build, [finish setup](#finish-setup).
 
 ## Features
 
@@ -109,7 +116,7 @@ Install the daemon, hooks and widget together and restart Pock and agent session
 Older components cannot access authenticated endpoints. The installer creates
 a private key at `~/.agentbridge/token`. Keep it private. Local processes running
 as your user can still read it. Health checks remain public on loopback.
-Use AGENTBRIDGE_PORT for custom ports. Remote AGENTBRIDGE_URL overrides are ignored.
+Use `AGENTBRIDGE_PORT` for custom ports. The widget and hooks ignore `AGENTBRIDGE_URL`.
 
 The bundled hooks send status and tool names without command arguments, prompts,
 file paths or notification text. The bridge no longer writes event history.
@@ -136,7 +143,7 @@ Check bridge health:
 curl -fsS http://127.0.0.1:3939/v1/health
 ```
 
-Expected response: `{"ok":true}`.
+A response of `{"ok":true}` confirms the bridge is running. To check the full connection, start a new agent session and watch for the widget to update when you send a prompt.
 
 - **Widget is missing:** confirm `AgentTouchBar.pock` exists in `~/Library/Application Support/Pock/Widgets/`, then relaunch Pock.
 - **Status does not update:** inspect `~/.agentbridge/logs/stderr.log`, then rerun the installer.
@@ -144,7 +151,7 @@ Expected response: `{"ok":true}`.
 - **The default Touch Bar returns after sleep:** relaunch Pock. This is a known Pock behavior on newer macOS releases.
 
 When reporting a problem, include your macOS version, Mac architecture, Pock
-version, agent name, and bridge log output with sensitive paths removed.
+version and agent name. Share only relevant error lines with private details removed. Never post the contents of `~/.agentbridge/token`.
 
 ## Uninstall
 
@@ -156,6 +163,8 @@ The uninstaller removes Agent Status files and only the hook entries installed
 by this project. It preserves unrelated Claude Code, Codex CLI, and OpenCode setup.
 
 ## Development
+
+Use macOS with Xcode Command Line Tools, Python 3 and Node.js. The test suite uses the installed Pock frameworks when available and the bundled PockKit library otherwise.
 
 ```bash
 make bridge
@@ -174,6 +183,8 @@ Create a ready-to-use release locally with `./scripts/make-release.sh`.
 Version tags matching `v*` are built and published by GitHub Actions.
 
 ## Contributing
+
+Changes to `main` require a pull request, a passing macOS test run on an up-to-date branch and approval from another reviewer with write access. Resolve review conversations before merging.
 
 Bug reports and focused pull requests are welcome. Read
 [CONTRIBUTING.md](CONTRIBUTING.md) before submitting a change. For security
