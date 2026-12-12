@@ -13,7 +13,10 @@ ZIP="$ROOT/.release/agent-status-pock-$VERSION-ready.zip"
 
 echo "==> Building bridge (universal)"
 cd "$ROOT/bridge"
-swift build -c release --arch arm64 --arch x86_64 >/dev/null 2>&1
+build_args=(-c release --arch arm64 --arch x86_64)
+swift build "${build_args[@]}"
+bridge_bin="$(swift build "${build_args[@]}" --show-bin-path)/AgentBridge"
+lipo -verify_arch arm64 x86_64 "$bridge_bin"
 
 echo "==> Building widgets"
 cd "$ROOT/widget"
@@ -23,7 +26,7 @@ echo "==> Staging release bundle"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/bin" "$STAGE/hooks/claude" "$STAGE/hooks/codex" "$STAGE/plugin-opencode"
 
-cp "$ROOT/bridge/.build/out/Products/Release/AgentBridge" "$STAGE/bin/agentbridge"
+cp "$bridge_bin" "$STAGE/bin/agentbridge"
 chmod +x "$STAGE/bin/agentbridge"
 
 cp "$ROOT/hooks/agentbridge-hook.py" "$STAGE/hooks/"
