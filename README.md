@@ -179,6 +179,13 @@ Bug reports and focused pull requests are welcome. Read
 [CONTRIBUTING.md](CONTRIBUTING.md) before submitting a change. For security
 issues, follow [SECURITY.md](SECURITY.md) instead of opening a public issue.
 
+## Acknowledgments
+
+Thank you to everyone who has proposed improvements to Agent Status.
+
+- [@captainyyds](https://github.com/captainyyds) flagged [unbounded event logging](https://github.com/therswamhtet/agent-status-pock/pull/1) and [stuck status messages](https://github.com/therswamhtet/agent-status-pock/pull/3). Those reports informed the [privacy and status fixes](https://github.com/therswamhtet/agent-status-pock/pull/6). They also proposed [reusing local connections](https://github.com/therswamhtet/agent-status-pock/pull/2).
+- [@JJasonSun](https://github.com/JJasonSun) raised [installer compatibility issues](https://github.com/therswamhtet/agent-status-pock/pull/4) and proposed [Codex quota monitoring and widget updates](https://github.com/therswamhtet/agent-status-pock/pull/5).
+
 ## License
 
 Agent Status is open source under the [MIT License](LICENSE).
