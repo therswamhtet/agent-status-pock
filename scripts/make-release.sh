@@ -16,7 +16,7 @@ cd "$ROOT/bridge"
 build_args=(-c release --arch arm64 --arch x86_64)
 swift build "${build_args[@]}"
 bridge_bin="$(swift build "${build_args[@]}" --show-bin-path)/AgentBridge"
-lipo -verify_arch arm64 x86_64 "$bridge_bin"
+lipo "$bridge_bin" -verify_arch arm64 x86_64
 
 echo "==> Building widgets"
 cd "$ROOT/widget"
