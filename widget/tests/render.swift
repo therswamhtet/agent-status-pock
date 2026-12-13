@@ -32,7 +32,7 @@ func stats(_ file: String) -> (full: Int, mid: Int, faint: Int) {
 }
 
 /// Counts non-background pixels in a horizontal strip of the rendered bar.
-/// The offscreen render paints the view 1:1 into a 2x canvas, so fractions
+/// The offscreen render scales the view into a 2x canvas, so fractions
 /// are measured against the view's own width rather than the image width.
 func stripLit(_ file: String, contentWidth: CGFloat, startFraction: CGFloat, endFraction: CGFloat) -> Int {
     let url = outDir.appendingPathComponent(file)
@@ -44,7 +44,7 @@ func stripLit(_ file: String, contentWidth: CGFloat, startFraction: CGFloat, end
     }
     let bpr = rep.bytesPerRow
     let spp = rep.samplesPerPixel
-    let contentPixels = min(Int(contentWidth), rep.pixelsWide)
+    let contentPixels = min(Int(contentWidth * 2), rep.pixelsWide)
     let startX = Int(CGFloat(contentPixels) * startFraction)
     let endX = Int(CGFloat(contentPixels) * endFraction)
     var lit = 0
