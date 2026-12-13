@@ -1,5 +1,10 @@
 import AppKit
 
+private func chipSlotWidth(_ text: String) -> CGFloat {
+    let font = NSFont.systemFont(ofSize: 12, weight: .semibold)
+    return (text as NSString).size(withAttributes: [.font: font]).width + 6
+}
+
 /// Main widget view. Shows the live agent status with a shimmering label.
 /// Bounded width while active, can collapse when all enabled agents are idle.
 ///
@@ -10,9 +15,10 @@ import AppKit
 /// - needs input                          → amber pulsing text
 final class StatusView: NSView {
 
-    /// Bounded width: wide enough for useful status text, but leaves room
-    /// for Pock widgets and the system control strip on either side.
-    static let preferredWidth: CGFloat = 360
+    /// Bounded width: wide enough for useful status text and the two
+    /// right-side chips, but leaves room for Pock widgets and the system
+    /// control strip on either side.
+    static let preferredWidth: CGFloat = 440
 
     // MARK: Callbacks
 
@@ -22,11 +28,26 @@ final class StatusView: NSView {
 
     private let iconView = NSImageView(frame: .zero)
     private let label = ShimmerLabel(frame: .zero)
+    /// CPU icon for the combined system chip.
+    private let cpuIcon = NSImageView(frame: .zero)
+    /// CPU + RAM chip, immediately left of the quota chip.
+    private let memoryLabel = ShimmerLabel(frame: .zero)
+    /// Calendar icon for the quota chip.
+    private let usageIcon = NSImageView(frame: .zero)
+    /// Always-on Codex quota chip, right-aligned beside the agent status.
+    private let usageLabel = ShimmerLabel(frame: .zero)
 
     // MARK: State
 
-    private var agents: [BridgeClient.AgentInfo] = []
-    private var activeAgents: [BridgeClient.AgentInfo] = []
+    private var activeAgents: [AgentSnapshot] = []
+    private var usage: UsageInfo?
+    private var memory: MemoryInfo?
+    private var cpuPercent: Int?
+    private let memorySlotWidth = chipSlotWidth("100%·99.9G") + 16
+    private let usageSlotWidth = chipSlotWidth("100%·168h") + 16
+    private let chipGap: CGFloat = 20
+    private let rightPadding: CGFloat = 20
+    private let agentGroupX: CGFloat = 18
     private var selectedIndex = 0
     private var pinned = false
     private var pinnedSince: Date?
@@ -50,6 +71,26 @@ final class StatusView: NSView {
         addSubview(iconView)
         addSubview(label)
 
+        cpuIcon.image = NSImage(systemSymbolName: "cpu", accessibilityDescription: nil)
+        cpuIcon.imageScaling = .scaleProportionallyDown
+        cpuIcon.isHidden = true
+        addSubview(cpuIcon)
+
+        memoryLabel.setFont(size: 12, weight: .semibold)
+        memoryLabel.setShimmering(false)
+        memoryLabel.isHidden = true
+        addSubview(memoryLabel)
+
+        usageIcon.image = NSImage(systemSymbolName: "calendar", accessibilityDescription: nil)
+        usageIcon.imageScaling = .scaleProportionallyDown
+        usageIcon.isHidden = true
+        addSubview(usageIcon)
+
+        usageLabel.setFont(size: 12, weight: .semibold)
+        usageLabel.setShimmering(false)
+        usageLabel.isHidden = true
+        addSubview(usageLabel)
+
         let tap = NSClickGestureRecognizer(target: self, action: #selector(handleTap))
         tap.allowedTouchTypes = .direct
         addGestureRecognizer(tap)
@@ -64,10 +105,20 @@ final class StatusView: NSView {
         if presentationWidth <= 1 {
             iconView.isHidden = true
             label.isHidden = true
+            cpuIcon.isHidden = true
+            memoryLabel.isHidden = true
+            usageIcon.isHidden = true
+            usageLabel.isHidden = true
             return
         }
         if compactWhenIdle {
+            // Compact idle presentation is a bare logo; the right-side chips
+            // are part of the full-width layout only.
             label.isHidden = true
+            cpuIcon.isHidden = true
+            memoryLabel.isHidden = true
+            usageIcon.isHidden = true
+            usageLabel.isHidden = true
             iconView.isHidden = false
             iconView.frame = NSRect(
                 x: max((bounds.width - 18) / 2, 0),
@@ -79,12 +130,40 @@ final class StatusView: NSView {
         }
         label.isHidden = false
         iconView.isHidden = false
-        let maxTextWidth = max(bounds.width - 56, 60)
+
+        // Right-side info group: [memory] [usage]. Fixed-width slots keep the
+        // agent group and both chips from shifting as their text changes.
+        let usageWidth = usageLabel.isHidden ? 0 : usageSlotWidth
+        let memoryWidth = memoryLabel.isHidden ? 0 : memorySlotWidth
+        let gap = (usageWidth > 0 && memoryWidth > 0) ? chipGap : 0
+        let rightGroupWidth = memoryWidth + gap + usageWidth
+        let contentWidth = max(bounds.width - rightGroupWidth - rightPadding, 80)
+
+        let maxTextWidth = max(contentWidth - agentGroupX - 18, 60)
         let textWidth = min(label.measuredWidth, maxTextWidth)
-        let groupWidth = 16 + 8 + textWidth
-        let groupX = max((bounds.width - groupWidth) / 2, 8)
-        iconView.frame = NSRect(x: groupX, y: (bounds.height - 16) / 2, width: 16, height: 16)
-        label.frame = NSRect(x: groupX + 24, y: 0, width: textWidth, height: bounds.height)
+        iconView.frame = NSRect(x: agentGroupX, y: (bounds.height - 16) / 2, width: 16, height: 16)
+        label.frame = NSRect(x: agentGroupX + 24, y: 0, width: textWidth, height: bounds.height)
+
+        if memoryWidth > 0 {
+            let slotX = bounds.width - usageWidth - gap - memoryWidth
+            cpuIcon.frame = NSRect(x: slotX, y: (bounds.height - 12) / 2, width: 12, height: 12)
+            memoryLabel.frame = NSRect(
+                x: slotX + 16,
+                y: 0,
+                width: memoryWidth - 16,
+                height: bounds.height
+            )
+        }
+        if usageWidth > 0 {
+            let slotX = bounds.width - usageWidth
+            usageIcon.frame = NSRect(x: slotX, y: (bounds.height - 12) / 2, width: 12, height: 12)
+            usageLabel.frame = NSRect(
+                x: slotX + 16,
+                y: 0,
+                width: usageWidth - 16,
+                height: bounds.height
+            )
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -107,9 +186,19 @@ final class StatusView: NSView {
 
     // MARK: State
 
-    func apply(agents: [BridgeClient.AgentInfo]) {
-        self.agents = agents
+    func apply(
+        agents: [AgentSnapshot],
+        usage: UsageInfo? = nil,
+        memory: MemoryInfo? = nil,
+        cpuPercent: Int? = nil
+    ) {
+        self.usage = usage
+        self.memory = memory
+        self.cpuPercent = cpuPercent
         activeAgents = agents.filter { $0.lastActive > 0 }
+
+        refreshUsage()
+        refreshMemory()
 
         if let pinnedSince = pinnedSince, Date().timeIntervalSince(pinnedSince) > 300 {
             pinned = false
@@ -126,11 +215,7 @@ final class StatusView: NSView {
     }
 
     private func updateIdlePresentation() {
-        let activeStatuses: Set<String> = [
-            "connected", "thinking", "answering", "working",
-            "needsInput", "responseReady"
-        ]
-        let hasAttention = activeAgents.contains { activeStatuses.contains($0.status) }
+        let hasAttention = activeAgents.contains { $0.status.isAttention }
         let mode = AgentPrefs.visibilityMode
         let widgetEnabled = AgentPrefs.widgetEnabled && AgentPrefs.hasEnabledAgents
         let shouldCollapse = !hasAttention && mode != "always"
@@ -150,6 +235,109 @@ final class StatusView: NSView {
         invalidateIntrinsicContentSize()
         superview?.needsLayout = true
         needsLayout = true
+    }
+
+    // MARK: Quota chip
+
+    /// Renders the Codex quota chip. Green while there is comfortable
+    /// headroom, amber under 50%, red under 20%; a snapshot-sourced reading
+    /// (recorded rather than queried) is dimmed instead of re-labelled.
+    private func refreshUsage() {
+        guard AgentPrefs.usageEnabled, let usage = usage, usage.remainingPercent >= 0 else {
+            usageIcon.isHidden = true
+            usageLabel.isHidden = true
+            needsLayout = true
+            return
+        }
+
+        usageLabel.text = usage.unlimited
+            ? "∞"
+            : "\(usage.remainingPercent)%\(Self.resetSuffix(for: usage, now: Date()))"
+        let color = Self.usageColor(usage)
+        usageLabel.textColor = color
+        let alpha: CGFloat = usage.stale ? 0.85 : 1
+        usageLabel.alphaValue = alpha
+        usageIcon.contentTintColor = color
+        usageIcon.alphaValue = alpha
+        usageIcon.isHidden = false
+        usageLabel.isHidden = false
+        needsLayout = true
+    }
+
+    func refreshCountdown() {
+        guard usage?.resetsAt != nil else { return }
+        refreshUsage()
+        needsLayout = true
+    }
+
+    private static func resetSuffix(for usage: UsageInfo, now: Date) -> String {
+        guard !usage.unlimited, let resetsAt = usage.resetsAt else { return "" }
+        let seconds = resetsAt - now.timeIntervalSince1970
+        guard seconds > 0 else { return "" }
+        if seconds >= 3_600 {
+            return "·\(Int(seconds / 3_600))h"
+        }
+        return "·\(max(1, Int(seconds / 60)))m"
+    }
+
+    private static func usageColor(_ usage: UsageInfo) -> NSColor {
+        if usage.unlimited { return NSColor(calibratedRed: 0.30, green: 0.85, blue: 0.55, alpha: 1) }
+        switch usage.remainingPercent {
+        case 50...:
+            return NSColor(calibratedRed: 0.30, green: 0.85, blue: 0.55, alpha: 1)
+        case 20..<50:
+            return NSColor.systemYellow
+        default:
+            return NSColor.systemRed
+        }
+    }
+
+    // MARK: Memory chip
+
+    /// Renders the combined CPU + RAM chip just left of the quota chip:
+    /// " 38%·12.4G". Color follows memory pressure.
+    private func refreshMemory() {
+        guard AgentPrefs.memoryEnabled, let memory = memory, memory.totalBytes > 0 else {
+            cpuIcon.isHidden = true
+            memoryLabel.isHidden = true
+            needsLayout = true
+            return
+        }
+
+        let cpuText = cpuPercent.map { String(format: "%3d%%", $0) } ?? " --%"
+        memoryLabel.text = "\(cpuText)·\(Self.formatMemory(memory))"
+        let color = Self.memoryColor(memory)
+        memoryLabel.textColor = color
+        cpuIcon.contentTintColor = color
+        cpuIcon.isHidden = false
+        memoryLabel.isHidden = false
+        needsLayout = true
+    }
+
+    static func formatMemory(_ memory: MemoryInfo) -> String {
+        let gb = Double(memory.usedBytes) / 1_073_741_824.0
+        return gb < 100 ? String(format: "%.1fG", gb) : String(format: "%.0fG", gb)
+    }
+
+    private static func memoryColor(_ memory: MemoryInfo) -> NSColor {
+        if let pressure = memory.pressure {
+            switch pressure {
+            case .normal:
+                return NSColor(calibratedRed: 0.30, green: 0.85, blue: 0.55, alpha: 1)
+            case .warning:
+                return NSColor.systemYellow
+            case .critical:
+                return NSColor.systemRed
+            }
+        }
+        switch memory.usedPercent {
+        case ..<70:
+            return NSColor(calibratedRed: 0.30, green: 0.85, blue: 0.55, alpha: 1)
+        case 70..<90:
+            return NSColor.systemYellow
+        default:
+            return NSColor.systemRed
+        }
     }
 
     private func displayedAgentIndex() -> Int {
@@ -183,31 +371,23 @@ final class StatusView: NSView {
 
         let shimmerAllowed = AgentPrefs.shimmerEnabled
         switch agent.status {
-        case "thinking":
+        case .thinking, .answering, .working:
             iconView.contentTintColor = brand
             setDisplayText(text, textColor: .white, shimmer: shimmerAllowed)
             setAmbient(.none)
-        case "answering":
-            iconView.contentTintColor = brand
-            setDisplayText(text, textColor: .white, shimmer: shimmerAllowed)
-            setAmbient(.none)
-        case "working":
-            iconView.contentTintColor = brand
-            setDisplayText(text, textColor: .white, shimmer: shimmerAllowed)
-            setAmbient(.none)
-        case "responseReady":
+        case .responseReady:
             iconView.contentTintColor = NSColor.systemGreen
             setDisplayText(text, textColor: NSColor(calibratedRed: 0.30, green: 0.85, blue: 0.55, alpha: 1), shimmer: false)
             setAmbient(.breathe)
-        case "connected":
+        case .connected:
             iconView.contentTintColor = brand
             setDisplayText(text, textColor: brand, shimmer: false)
             setAmbient(.breathe)
-        case "needsInput":
+        case .needsInput:
             iconView.contentTintColor = NSColor.systemYellow
             setDisplayText(text, textColor: NSColor.systemYellow, shimmer: false)
             setAmbient(.breathe)
-        default: // ready / idle
+        case .idle, .ready:
             iconView.contentTintColor = brand
             setDisplayText(text, textColor: .white, shimmer: false)
             setAmbient(.pulse)
@@ -222,13 +402,12 @@ final class StatusView: NSView {
         layout()
     }
 
-    private func logo(for agent: String) -> NSImage? {
+    private func logo(for agent: AgentID) -> NSImage? {
         let resource: String
         switch agent {
-        case "claude": resource = "Claude"
-        case "codex": resource = "ChatGPT"
-        case "opencode": resource = "OpenCode"
-        default: return nil
+        case .claude: resource = "Claude"
+        case .codex: resource = "ChatGPT"
+        case .opencode: resource = "OpenCode"
         }
         guard let image = Bundle(for: type(of: self)).image(forResource: resource) else {
             return nil
@@ -255,9 +434,9 @@ final class StatusView: NSView {
         case .none:
             iconView.layer?.opacity = 1
         case .pulse:
-            addAmbientAnimation(from: 0.55, to: 1.0, duration: 2.2)
+            addAmbientAnimation(from: 0.80, to: 1.0, duration: 2.2)
         case .breathe:
-            addAmbientAnimation(from: 0.35, to: 1.0, duration: 1.4)
+            addAmbientAnimation(from: 0.65, to: 1.0, duration: 1.4)
         }
     }
 

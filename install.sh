@@ -10,7 +10,7 @@ if [[ -n "$SCRIPT_PATH" && -f "$SCRIPT_PATH" ]]; then
     ROOT="$(cd "$(dirname "$SCRIPT_PATH")" && pwd)"
 fi
 INSTALL_DIR="$HOME/.agentbridge"
-HOOK_PATH="$INSTALL_DIR/hooks/agentbridge-hook.py"
+HOOK_PATH="$INSTALL_DIR/bin/agentbridge-hook"
 
 die() {
     echo "Error: $*" >&2
@@ -68,18 +68,19 @@ echo "==> Building bridge"
 (cd "$ROOT/bridge" && swift build -c release)
 
 echo "==> Installing to $INSTALL_DIR"
-mkdir -p "$INSTALL_DIR/bin" "$INSTALL_DIR/hooks" "$INSTALL_DIR/logs"
+mkdir -p "$INSTALL_DIR/bin" "$INSTALL_DIR/logs"
 chmod 700 "$INSTALL_DIR" "$INSTALL_DIR/logs"
 if [[ ! -f "$INSTALL_DIR/token" ]]; then
-    python3 -c 'import secrets, sys; open(sys.argv[1], "x").write(secrets.token_hex(32))' "$INSTALL_DIR/token"
+    python3 -c 'import secrets,sys;open(sys.argv[1],"x").write(secrets.token_hex(32))' "$INSTALL_DIR/token"
 fi
 chmod 600 "$INSTALL_DIR/token"
 grep -Eq '^[a-f0-9]{64}$' "$INSTALL_DIR/token" || die "Invalid local AgentBridge key."
-
 cp "$ROOT/bridge/.build/release/AgentBridge" "$INSTALL_DIR/bin/agentbridge"
-cp "$ROOT/hooks/agentbridge-hook.py" "$HOOK_PATH"
+cp "$ROOT/bridge/.build/release/AgentBridgeHook" "$HOOK_PATH"
 cp "$ROOT/uninstall.sh" "$INSTALL_DIR/uninstall.sh"
 chmod +x "$HOOK_PATH" "$INSTALL_DIR/bin/agentbridge" "$INSTALL_DIR/uninstall.sh"
+# Drop the retired Python hook if a previous install left it behind.
+rm -f "$INSTALL_DIR/hooks/agentbridge-hook.py"
 
 echo "==> Installing LaunchAgent"
 mkdir -p "$HOME/Library/LaunchAgents"
@@ -115,62 +116,26 @@ echo "==> Building and installing Pock widget"
 
 echo "==> Installing Claude Code hooks"
 CLAUDE_SETTINGS="$HOME/.claude/settings.json"
-python3 - "$CLAUDE_SETTINGS" "$ROOT/hooks/claude/settings.hooks.json" <<'PYEOF'
-import json, os, shutil, sys
-settings_path, snippet_path = sys.argv[1], sys.argv[2]
-with open(snippet_path) as f:
-    snippet = json.load(f)
-settings = {}
-if os.path.exists(settings_path):
-    with open(settings_path) as f:
-        settings = json.load(f)
-    backup = settings_path + ".bak-agentbridge"
-    if not os.path.exists(backup):
-        shutil.copy2(settings_path, backup)
-hooks = settings.setdefault("hooks", {})
-for event, entries in snippet["hooks"].items():
-    hooks.setdefault(event, [])
-    for entry in entries:
-        if entry not in hooks[event]:
-            hooks[event].append(entry)
-os.makedirs(os.path.dirname(settings_path), exist_ok=True)
-temp_path = settings_path + ".tmp-agentbridge"
-with open(temp_path, "x") as f:
-    json.dump(settings, f, indent=2)
-    f.write("\n")
-os.replace(temp_path, settings_path)
-print("    merged into ~/.claude/settings.json")
-PYEOF
+python3 "$ROOT/scripts/merge_agent_hooks.py" claude \
+    "$CLAUDE_SETTINGS" "$ROOT/hooks/claude/settings.hooks.json"
 
 echo "==> Installing Codex hooks"
+# Prefer a single representation: if config.toml already carries
+# AgentBridge [[hooks.*]] tables (newer Codex), do not also write
+# hooks.json — Codex warns and loads both.
+CODEX_CONFIG="$HOME/.codex/config.toml"
+if [[ -f "$CODEX_CONFIG" ]] && grep -q "agentbridge-hook" "$CODEX_CONFIG" 2>/dev/null; then
+    echo "    ~/.codex/config.toml already has AgentBridge hooks; skipping hooks.json"
+    python3 "$ROOT/scripts/merge_agent_hooks.py" codex-remove-hooks "$HOME/.codex/hooks.json"
+else
 CODEX_HOOKS="$HOME/.codex/hooks.json"
-python3 - "$CODEX_HOOKS" "$ROOT/hooks/codex/hooks.json.template" "$HOOK_PATH" <<'PYEOF'
-import json, os, sys
-path, template_path, hook_path = sys.argv[1], sys.argv[2], sys.argv[3]
-with open(template_path) as f:
-    template = json.loads(f.read().replace("@@HOOK_PATH@@", hook_path))
-hooks = {}
-if os.path.exists(path):
-    with open(path) as f:
-        hooks = json.load(f)
-events = hooks.setdefault("hooks", {})
-for event, entries in template["hooks"].items():
-    events.setdefault(event, [])
-    # Replace older AgentBridge entries so stale wildcard matchers/args do
-    # not remain active alongside the corrected command.
-    events[event] = [entry for entry in events[event]
-                     if hook_path not in json.dumps(entry)]
-    for entry in entries:
-        if entry not in events[event]:
-            events[event].append(entry)
-os.makedirs(os.path.dirname(path), exist_ok=True)
-temp_path = path + ".tmp-agentbridge"
-with open(temp_path, "x") as f:
-    json.dump(hooks, f, indent=2)
-    f.write("\n")
-os.replace(temp_path, path)
-print("    wrote ~/.codex/hooks.json (run /hooks in Codex to trust the new hooks)")
-PYEOF
+python3 "$ROOT/scripts/merge_agent_hooks.py" codex \
+    "$CODEX_HOOKS" "$ROOT/hooks/codex/hooks.json.template" "$HOOK_PATH"
+fi
+
+# Newer Codex also stores hooks in config.toml. Rewrite any retired Python
+# hook commands so a reinstall does not leave a broken path behind.
+python3 "$ROOT/scripts/merge_agent_hooks.py" codex-config-toml "$CODEX_CONFIG" "$HOOK_PATH"
 
 echo "==> Installing opencode plugin"
 mkdir -p "$HOME/.config/opencode/plugins"

@@ -29,7 +29,9 @@ mkdir -p "$STAGE/bin" "$STAGE/hooks/claude" "$STAGE/hooks/codex" "$STAGE/plugin-
 cp "$bridge_bin" "$STAGE/bin/agentbridge"
 chmod +x "$STAGE/bin/agentbridge"
 
-cp "$ROOT/hooks/agentbridge-hook.py" "$STAGE/hooks/"
+cp "$(dirname "$bridge_bin")/AgentBridgeHook" "$STAGE/bin/agentbridge-hook"
+chmod +x "$STAGE/bin/agentbridge-hook"
+
 cp "$ROOT/hooks/claude/settings.hooks.json" "$STAGE/hooks/claude/"
 cp "$ROOT/hooks/codex/hooks.json.template" "$STAGE/hooks/codex/"
 cp "$ROOT/plugin-opencode/agentbridge.js" "$STAGE/plugin-opencode/"
@@ -39,6 +41,7 @@ cp -R "$ROOT/widget/dist/AgentTouchBar.pock" "$STAGE/"
 cp "$ROOT/scripts/install-release.sh" "$STAGE/install.sh"
 mkdir -p "$STAGE/scripts"
 cp "$ROOT/scripts/install-release.sh" "$STAGE/scripts/install-release.sh"
+cp "$ROOT/scripts/merge_agent_hooks.py" "$STAGE/scripts/merge_agent_hooks.py"
 cp "$ROOT/uninstall.sh" "$STAGE/uninstall.sh"
 cp "$ROOT/scripts/RELEASE-README.md" "$STAGE/README.md"
 cp "$ROOT/LICENSE" "$STAGE/LICENSE"

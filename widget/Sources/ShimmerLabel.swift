@@ -36,7 +36,8 @@ final class ShimmerLabel: NSView {
             self.layer?.addSublayer(layer)
         }
 
-        baseLayer.opacity = 0.55
+        baseLayer.opacity = 1.0
+        brightLayer.isHidden = true
 
         // Soft-edged band with a full-brightness plateau (~20% of width),
         // mirroring the reference shimmer: transparent → ramp up → white
@@ -49,7 +50,7 @@ final class ShimmerLabel: NSView {
             NSColor.clear.cgColor,
             NSColor.clear.cgColor,
         ]
-        maskGradient.locations = [0.0, 0.30, 0.40, 0.60, 0.70, 1.0]
+        maskGradient.locations = [0.0, 0.20, 0.32, 0.68, 0.80, 1.0]
         maskGradient.startPoint = CGPoint(x: 0, y: 0.5)
         maskGradient.endPoint = CGPoint(x: 1, y: 0.5)
         maskGradient.anchorPoint = CGPoint(x: 0, y: 0.5)
@@ -77,6 +78,19 @@ final class ShimmerLabel: NSView {
         brightLayer.frame = textRect
         CATransaction.commit()
         updateMaskGeometry()
+    }
+
+    /// Re-sizes both text layers. Used by the compact quota chip, which
+    /// renders smaller than the main status line.
+    func setFont(size: CGFloat, weight: NSFont.Weight) {
+        font = NSFont.systemFont(ofSize: size, weight: weight)
+        let scale = NSScreen.main?.backingScaleFactor ?? 2
+        for layer in [baseLayer, brightLayer] {
+            layer.contentsScale = scale
+            layer.font = font
+            layer.fontSize = size
+        }
+        updateTextGeometry()
     }
 
     var text: String = "" {
@@ -115,11 +129,9 @@ final class ShimmerLabel: NSView {
         )
     }
 
-    var isActive: Bool {
-        return isShimmering
-    }
-
     func setShimmering(_ shimmering: Bool) {
+        baseLayer.opacity = shimmering ? 0.70 : 1.0
+        brightLayer.isHidden = !shimmering
         guard shimmering != isShimmering else { return }
         isShimmering = shimmering
         if shimmering {
