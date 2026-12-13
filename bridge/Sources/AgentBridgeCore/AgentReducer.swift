@@ -180,6 +180,14 @@ public enum AgentReducer {
             s.detail = nil
             s.transientUntil = nil
         }
+        if s.status == .ready, now - s.lastActive > 600 {
+            s.status = .idle
+            s.label = "No agent running"
+            s.tool = nil
+            s.detail = nil
+            s.lastActive = 0
+            s.transientUntil = nil
+        }
         return s
     }
 
