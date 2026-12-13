@@ -12,6 +12,7 @@ Thanks for helping improve Agent Status.
 ## Development Setup
 
 Agent Status requires macOS 15 or newer and Xcode Command Line Tools.
+The test suite also needs Python 3.11+ for TOML checks and Node.js for the OpenCode plugin.
 
 ```bash
 git clone https://github.com/therswamhtet/agent-status-pock.git

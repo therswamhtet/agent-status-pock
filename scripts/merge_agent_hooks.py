@@ -1,252 +1,243 @@
 #!/usr/bin/env python3
-"""Shared hook-installation logic for both Agent Status installers.
-
-One implementation for install.sh (source checkout) and
-scripts/install-release.sh (prebuilt bundle): merge Claude Code and Codex
-hook registrations into the user's config files, back up every rewrite,
-tolerate bad input without overwriting an unrecoverable file, and manage
-the Codex config.toml representation.
-
-Usage:
-  merge_agent_hooks.py claude <settings.json> <snippet.json>
-  merge_agent_hooks.py codex <hooks.json> <template.json> <hook_path>
-  merge_agent_hooks.py codex-config-toml <config.toml> <hook_path>
-  merge_agent_hooks.py codex-remove-hooks <hooks.json>
-"""
+"""Install or remove AgentBridge hooks without replacing unrelated settings."""
 import json
 import os
+import re
+import shlex
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
-RETIRED_PY = "agentbridge-hook.py"
-AGENTBRIDGE_HOOK = "agentbridge-hook"
 
-
-def warn(message):
-    print("    warning: %s" % message)
-
-
-def backup_file(path):
-    """Back up a user-owned file once. Never rewrite when this fails."""
-    if not os.path.exists(path):
-        return True
-    backup = path + ".bak-agentbridge"
-    if os.path.isfile(backup):
-        return True
+def write_config(path, text):
+    path = Path(path)
+    if path.is_symlink():
+        raise ValueError(f"Refusing to replace a symlink: {path}")
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    mode = 0o600
+    if path.exists():
+        mode = path.stat().st_mode & 0o777
+        backup = Path(str(path) + '.bak-agentbridge')
+        if backup.is_symlink() or (backup.exists() and not backup.is_file()):
+            raise ValueError(f'Invalid backup path: {backup}')
+        if not backup.exists():
+            shutil.copy2(path, backup)
+    if text is None:
+        path.unlink()
+        return
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as temp:
+        temp.write(text.encode('utf-8'))
     try:
-        shutil.copy2(path, backup)
-        return True
-    except OSError as err:
-        warn("could not back up %s (%s); leaving it untouched" % (path, err))
+        os.chmod(temp.name, mode)
+        os.replace(temp.name, path)
+    finally:
+        Path(temp.name).unlink(missing_ok=True)
+
+
+def managed(item, agent):
+    if not isinstance(item, dict) or item.get('type') != 'command':
         return False
-
-
-def load_object(path):
-    """Read a user-owned JSON file; unreadable files are left untouched.
-
-    A missing file becomes an empty dict. Invalid JSON or wrong top-level
-    types become an empty dict after a successful backup, so the rewrite
-    is recoverable. If the backup itself fails, return None and let the
-    caller skip the file rather than destroying unreadable settings.
-    """
-    if not os.path.exists(path):
-        return {}
-    if not backup_file(path):
-        return None
+    command = item.get('command')
+    if not isinstance(command, str) or 'agentbridge-hook' not in command:
+        return False
     try:
-        with open(path) as f:
-            data = json.load(f)
-    except ValueError as err:
-        warn("could not parse %s (%s); starting from an empty file" % (path, err))
-        return {}
-    except OSError as err:
-        warn("could not read %s (%s); starting from an empty file" % (path, err))
-        return {}
-    if not isinstance(data, dict):
-        warn("%s is not a JSON object; starting from an empty file" % path)
-        return {}
-    return data
+        args = shlex.split(command)
+    except ValueError:
+        return False
+    if len(args) == 3 and args[0] == '/usr/bin/python3':
+        args = args[1:]
+    if len(args) != 2 or args[1] != agent:
+        return False
+    executable = args[0]
+    if executable.endswith(('/.agentbridge/hooks/agentbridge-hook.py', '/.agentbridge/bin/agentbridge-hook')):
+        return True
+    return not executable.startswith('/') and Path(executable).name == 'agentbridge-hook'
 
 
-def ensure_hooks_object(data, path):
-    if not isinstance(data.get("hooks"), dict):
-        if data:
-            warn("'hooks' in %s is not an object; replacing it" % path)
-        data["hooks"] = {}
-    return data["hooks"]
+def without_managed(groups, agent):
+    kept = []
+    for group in groups:
+        commands = group.get('hooks') if isinstance(group, dict) else None
+        if not isinstance(commands, list):
+            kept.append(group)
+            continue
+        other = [item for item in commands if not managed(item, agent)]
+        if len(other) == len(commands):
+            kept.append(group)
+        elif other:
+            kept.append(dict(group, hooks=other))
+    return kept
 
 
-def file_mode(path):
-    try:
-        return os.stat(path).st_mode & 0o777
-    except OSError:
-        return 0o600
-
-
-def write_temp(path, text):
-    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-    temp_path = path + ".tmp-agentbridge"
-    mode = file_mode(path)
-    fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-    try:
-        os.chmod(temp_path, mode)
-    except OSError:
-        pass
-    with os.fdopen(fd, "w") as f:
-        f.write(text)
-    return temp_path
-
-
-def write_atomic(path, data):
-    temp_path = write_temp(path, json.dumps(data, indent=2) + "\n")
-    os.replace(temp_path, path)
-
-
-def write_text_atomic(path, text):
-    temp_path = write_temp(path, text)
-    os.replace(temp_path, path)
-
-
-def event_list(hooks, event, path):
-    entries = hooks.get(event)
-    if isinstance(entries, list):
-        return entries
-    if entries is not None:
-        warn("'hooks.%s' in %s is not an array; replacing it" % (event, path))
-    return []
+def merge_json(path, agent, additions, covered=()):
+    path = Path(path)
+    original = path.read_text(encoding='utf-8') if path.exists() else '{}'
+    document = json.loads(original)
+    if not isinstance(document, dict) or not isinstance(document.get('hooks', {}), dict):
+        raise ValueError(f"Invalid settings in {path}; leaving it untouched")
+    events = document.get('hooks', {})
+    changed = False
+    for event in list(events) + [key for key in additions if key not in events]:
+        groups = events.get(event, [])
+        if not isinstance(groups, list) and (covered or event not in additions):
+            continue
+        kept = without_managed(groups if isinstance(groups, list) else [], agent)
+        if covered and kept == groups:
+            continue
+        for group in additions.get(event, []):
+            if group not in kept:
+                kept.append(group)
+        if groups == kept:
+            continue
+        changed = True
+        if kept:
+            events[event] = kept
+        else:
+            del events[event]
+    if not changed:
+        return
+    if events:
+        document['hooks'] = events
+    else:
+        document.pop('hooks', None)
+    if not document and agent == 'codex':
+        write_config(path, None)
+    else:
+        write_config(path, json.dumps(document, indent=2) + '\n')
 
 
 def install_claude(settings_path, snippet_path):
-    with open(snippet_path) as f:
-        snippet = json.load(f)
-    settings = load_object(settings_path)
-    if settings is None:
-        print("    skipped ~/.claude/settings.json (no backup)")
-        return
-    hooks = ensure_hooks_object(settings, settings_path)
-    for event, entries in snippet["hooks"].items():
-        current = event_list(hooks, event, settings_path)
-        current = [entry for entry in current
-                   if AGENTBRIDGE_HOOK not in json.dumps(entry)]
-        for entry in entries:
-            if entry not in current:
-                current.append(entry)
-        hooks[event] = current
-    write_atomic(settings_path, settings)
-    print("    merged into ~/.claude/settings.json")
+    snippet = json.loads(Path(snippet_path).read_text(encoding='utf-8'))
+    try:
+        merge_json(settings_path, 'claude', snippet['hooks'])
+    except PermissionError as error:
+        print(f"Could not update Claude settings: {error}", file=sys.stderr)
+        return False
+    return True
 
 
-def install_codex(hooks_path, template_path, hook_path):
-    with open(template_path) as f:
-        template = json.loads(f.read().replace("@@HOOK_PATH@@", hook_path))
-    hooks = load_object(hooks_path)
-    if hooks is None:
-        print("    skipped ~/.codex/hooks.json (no backup)")
-        return
-    events = ensure_hooks_object(hooks, hooks_path)
-    for event, entries in template["hooks"].items():
-        current = event_list(events, event, hooks_path)
-        # Drop every older AgentBridge entry so an upgrade leaves exactly
-        # one current entry per event.
-        current = [entry for entry in current
-                   if AGENTBRIDGE_HOOK not in json.dumps(entry)]
-        for entry in entries:
-            if entry not in current:
-                current.append(entry)
-        events[event] = current
-    write_atomic(hooks_path, hooks)
-    print("    wrote ~/.codex/hooks.json (run /hooks in Codex to trust the new hooks)")
+def install_codex(hooks_path, template_path, hook_path, covered=()):
+    template = json.loads(Path(template_path).read_text(encoding='utf-8'))
+    for event in covered:
+        template['hooks'].pop(event, None)
+    for groups in template['hooks'].values():
+        for group in groups:
+            for item in group['hooks']:
+                item['command'] = item['command'].replace('@@HOOK_PATH@@', shlex.quote(hook_path))
+    merge_json(hooks_path, 'codex', template['hooks'], covered)
+
+
+def remove_json_hooks(path, agent):
+    merge_json(path, agent, {})
 
 
 def remove_codex_hooks(hooks_path):
-    """Drop AgentBridge entries from hooks.json when config.toml is authoritative."""
-    if not os.path.exists(hooks_path):
-        return
-    document = load_object(hooks_path)
-    if document is None:
-        return
-    hooks = document.get("hooks")
-    if not isinstance(hooks, dict):
-        return
-    removed = 0
-    for event in list(hooks):
-        entries = hooks[event]
-        if not isinstance(entries, list):
-            warn("'hooks.%s' in %s is not an array; leaving it untouched" % (event, hooks_path))
-            continue
-        kept = [entry for entry in entries if AGENTBRIDGE_HOOK not in json.dumps(entry)]
-        removed += len(entries) - len(kept)
-        if kept:
-            hooks[event] = kept
-        else:
-            del hooks[event]
-    if not removed:
-        print("    %s has no AgentBridge hook entries" % hooks_path)
-        return
-    if not hooks and set(document) == {"hooks"}:
-        os.remove(hooks_path)
-        print("    removed %s" % hooks_path)
-    else:
-        if not hooks:
-            document.pop("hooks", None)
-        write_atomic(hooks_path, document)
-        print("    removed %d AgentBridge hook entries from %s" % (removed, hooks_path))
+    remove_json_hooks(hooks_path, 'codex')
 
 
 def migrate_codex_config_toml(config_path, hook_path):
-    """Rewrite hook commands left by older installs that used the Python hook."""
     cfg = Path(config_path)
     if not cfg.exists():
-        return
+        return set()
+    text = cfg.read_bytes().decode('utf-8')
+    if 'agentbridge-hook' not in text:
+        return set()
     try:
-        text = cfg.read_text()
-    except OSError as err:
-        warn("could not read %s (%s); leaving it untouched" % (config_path, err))
-        return
-    retired = os.path.join(os.path.expanduser("~/.agentbridge/hooks"), RETIRED_PY)
-    replacements = [
-        ("/usr/bin/python3 $HOME/.agentbridge/hooks/%s codex" % RETIRED_PY, hook_path + " codex"),
-        ("/usr/bin/python3 " + retired + " codex", hook_path + " codex"),
-        (retired + " codex", hook_path + " codex"),
-    ]
-    changed = 0
-    for old, new in replacements:
-        if old in text:
-            changed += text.count(old)
-            text = text.replace(old, new)
-    if not changed:
-        print("    %s has no retired %s commands" % (config_path, RETIRED_PY))
-        return
-    if not backup_file(config_path):
-        return
-    try:
-        write_text_atomic(config_path, text)
-    except OSError as err:
-        warn("could not write %s (%s); the old commands are still active" % (config_path, err))
-        return
-    print("    rewrote %d hook command(s) in %s" % (changed, config_path))
+        import tomllib
+    except ImportError:
+        raise ValueError('Python 3.11+ is required to edit AgentBridge hooks in config.toml') from None
+    expected = tomllib.loads(text)
+    events = expected.get('hooks', {})
+    if not isinstance(events, dict):
+        raise ValueError('Invalid hooks table in config.toml')
+    blocks = re.split(r'(?m)(?=^[ \t]*\[)', text)
+    headers = {}
+    for index, block in enumerate(blocks):
+        match = re.match(r'\s*\[\[\s*hooks\.(\w+)(\.hooks)?\s*\]\]', block)
+        if match:
+            event, child = match.groups()
+            parents = headers.setdefault(event, [])
+            if not child:
+                parents.append([index])
+            elif parents:
+                parents[-1].append(index)
+
+    covered = set()
+    for event, groups in list(events.items()):
+        if not isinstance(groups, list) or event == 'state':
+            continue
+        for position, group in enumerate(groups):
+            if not isinstance(group, dict) or not isinstance(group.get('hooks'), list):
+                continue
+            items = group['hooks']
+            owned = [offset for offset, item in enumerate(items) if managed(item, 'codex')]
+            if not owned:
+                continue
+            covered.add(event)
+            parents = headers.get(event, [])
+            if len(parents) != len(groups) or len(parents[position]) != len(items) + 1:
+                raise ValueError(f'Unsupported hooks.{event} layout; leaving {cfg} untouched')
+            parent, *children = parents[position]
+            for offset in owned:
+                index = children[offset]
+                if hook_path is None:
+                    blocks[index] = ''
+                else:
+                    command = shlex.quote(hook_path) + ' codex'
+                    items[offset]['command'] = command
+                    blocks[index] = re.sub(
+                        r'''(?m)^([ \t]*command\s*=\s*)(?:"(?:\\.|[^"\\])*"|'[^']*')''',
+                        lambda match: match[1] + json.dumps(command, ensure_ascii=False),
+                        blocks[index], count=1)
+            if hook_path is None and len(owned) == len(items):
+                blocks[parent] = ''
+        if hook_path is None and groups:
+            remaining = without_managed(groups, 'codex')
+            if remaining:
+                events[event] = remaining
+            else:
+                del events[event]
+    if not covered:
+        return covered
+    result = ''.join(blocks)
+    actual = tomllib.loads(result)
+    if not events and 'hooks' not in actual:
+        expected.pop('hooks', None)
+    if actual != expected:
+        raise ValueError(f'Cannot safely update {cfg}; leaving it untouched')
+    if result != text:
+        write_config(cfg, result)
+    return covered
 
 
-def main(argv):
-    usage = ("usage: merge_agent_hooks.py claude <settings.json> <snippet.json>\n"
-             "       merge_agent_hooks.py codex <hooks.json> <template.json> <hook_path>\n"
-             "       merge_agent_hooks.py codex-config-toml <config.toml> <hook_path>\n"
-             "       merge_agent_hooks.py codex-remove-hooks <hooks.json>")
-    args = argv[1:]
-    if len(args) == 3 and args[0] == "claude":
-        install_claude(args[1], args[2])
-    elif len(args) == 4 and args[0] == "codex":
-        install_codex(args[1], args[2], args[3])
-    elif len(args) == 3 and args[0] == "codex-config-toml":
-        migrate_codex_config_toml(args[1], args[2])
-    elif len(args) == 2 and args[0] == "codex-remove-hooks":
-        remove_codex_hooks(args[1])
+def configure_codex(config_path, hooks_path, template_path, hook_path):
+    covered = migrate_codex_config_toml(config_path, hook_path)
+    install_codex(hooks_path, template_path, hook_path, covered)
+
+
+def main(args):
+    home = Path.home()
+    settings = home / '.claude/settings.json'
+    config = home / '.codex/config.toml'
+    hooks = home / '.codex/hooks.json'
+    if args == ['uninstall']:
+        migrate_codex_config_toml(config, None)
+        remove_codex_hooks(hooks)
+        remove_json_hooks(settings, 'claude')
+    elif len(args) == 2 and args[0] == 'install':
+        root = Path(args[1]) / 'hooks'
+        if not install_claude(settings, root / 'claude/settings.hooks.json'):
+            return 1
+        configure_codex(config, hooks, root / 'codex/hooks.json.template',
+                        str(home / '.agentbridge/bin/agentbridge-hook'))
     else:
-        print(usage, file=sys.stderr)
-        return 2
+        raise ValueError('Expected install <bundle-root> or uninstall')
     return 0
 
 
-if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+if __name__ == '__main__':
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (OSError, ValueError) as error:
+        sys.exit(f'Could not update hooks: {error}')

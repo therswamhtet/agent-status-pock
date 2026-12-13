@@ -24,9 +24,9 @@
 ## Install
 
 Requirements: macOS 15 or newer, a MacBook Pro with a Touch Bar,
-[Pock](https://pock.app) 0.9.0-22 or later, and Python 3 (used only to merge
-agent hook settings; available with Xcode Command Line Tools or from
-[python.org](https://www.python.org/downloads/macos/)).
+[Pock](https://pock.app) 0.9.0-22 or later, and Python 3.8 or newer.
+To migrate or remove AgentBridge entries in Codex `config.toml`, use
+[Python 3.11 or newer](https://www.python.org/downloads/macos/) as `python3`.
 
 Run one command in Terminal. It downloads the latest prebuilt universal release,
 installs the widget and local bridge, configures **Claude Code, Codex CLI, and
@@ -73,7 +73,7 @@ cd agent-status-pock
 ./install.sh
 ```
 
-A source build requires Xcode Command Line Tools and Python 3.
+A source build also requires Xcode Command Line Tools.
 
 ## Features
 
@@ -81,7 +81,7 @@ A source build requires Xcode Command Line Tools and Python 3.
 - **Usage at a glance:** shows the remaining Codex weekly allowance, CPU usage, and memory pressure beside the agent status.
 - **Question alerts:** turns amber when an agent needs input so you know to return to the terminal.
 - **Multi-agent status:** follows the most recently active agent; tap the widget to cycle through active agents.
-- **Native and local:** the bridge listens only on `127.0.0.1`; no account, cloud service, or telemetry.
+- **Local activity:** the bridge listens only on `127.0.0.1`. Optional quota updates use your signed-in Codex CLI.
 - **Universal release:** includes arm64 and x86_64 binaries with no compiler required.
 - **Broad Pock compatibility:** resolves PockKit symbols at load time instead of binding to a specific Pock build.
 
@@ -124,6 +124,15 @@ file paths or notification text. The bridge no longer writes event history.
 Upgrades leave any old `~/.agentbridge/logs/events.log` untouched. It may contain
 sensitive text. Remove it if you no longer need it.
 
+Weekly quota monitoring is on by default. At startup and at most once every
+10 minutes, the bridge asks `codex app-server` for account rate limits. This
+can contact the Codex service. Between queries or if one fails, the bridge
+checks local session files in `~/.codex/sessions` every two minutes. It reads
+file tails locally to find the newest weekly reading, not to send conversation
+text. A five-hour window alone does not produce a weekly indicator. To prevent
+both sources from being queried, set `usageEnabled` to false before installation
+or use the setting below. A query already in progress may finish.
+
 ## Configuration
 
 Widget preferences are available in **Pock > Manage Widgets > Agent Status**.
@@ -132,13 +141,13 @@ You can choose which agents appear and toggle the shimmer animation.
 | Environment variable | Default | Purpose |
 |---|---:|---|
 | `AGENTBRIDGE_PORT` | `3939` | Local bridge port |
-| `AGENTBRIDGE_URL` | `http://127.0.0.1:3939` | Bridge base URL used by hooks |
 | `AGENTBRIDGE_STATE` | `~/.agentbridge/state.json` | State file the widget watches |
 
 If you change the port in the LaunchAgent plist, the widget and hooks must use
 the same port.
 
-The usage and memory chips are on by default. Hide either one and relaunch Pock:
+Both chips default to on. The first setting disables quota collection and
+display. The second hides the system chip. Relaunch Pock after changing them:
 
 ```bash
 defaults write com.touchbar.agentstatus usageEnabled -bool false
