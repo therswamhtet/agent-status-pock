@@ -148,6 +148,10 @@ Install this project, start T3 Code on the same Mac, then run:
 ~/.agentbridge/scripts/connect-t3.sh
 ```
 
+If Terminal cannot find T3's `t3` command, open **T3 Code → Settings → About
+→ t3 command**, choose **Install/Add to PATH**, then open a new Terminal
+window. The setup also checks `~/.local/bin/t3` and `~/bin/t3` directly.
+
 This grants only T3 Code's `orchestration:read` permission for 30 days.
 The connection accepts a loopback T3 Code server only. The bridge stores
 its credential in `~/.agentbridge/t3.json` with mode 0600 and writes only
