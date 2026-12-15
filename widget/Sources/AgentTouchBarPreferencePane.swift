@@ -27,6 +27,7 @@ final class AgentTouchBarPreferencePane: NSViewController, PKWidgetPreference {
 
     @objc public static func reset() {
         AgentPrefs.defaults.removePersistentDomain(forName: AgentPrefs.suiteName)
+        NotificationCenter.default.post(name: AgentPrefs.changedNotification, object: nil)
     }
 
     @objc public func reset() {
@@ -235,6 +236,7 @@ final class AgentTouchBarPreferencePane: NSViewController, PKWidgetPreference {
         defaults.set(usageSwitch.state == .on, forKey: "usageEnabled")
         defaults.set(memorySwitch.state == .on, forKey: "memoryEnabled")
         defaults.synchronize()
+        NotificationCenter.default.post(name: AgentPrefs.changedNotification, object: nil)
     }
 
     private func updateControlAvailability() {
