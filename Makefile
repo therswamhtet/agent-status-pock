@@ -16,6 +16,7 @@ watcher-test: widget
 
 installer-test:
 	@python3 scripts/test_merge_agent_hooks.py
+	@python3 scripts/test_t3_stack.py
 
 test: unit bridge widget watcher-test installer-test
 	python3 scripts/test-private-hooks.py
@@ -40,6 +41,7 @@ test: unit bridge widget watcher-test installer-test
 	for attempt in $$(seq 1 20); do grep -q '"Read"' /tmp/ab-test-state.json 2>/dev/null && break; test $$attempt -lt 20 || { echo "swift hook never reached the bridge" >&2; exit 1; }; sleep 0.1; done; \
 	echo "swift hook: OK"
 	@cd widget && swiftc -o dist/smoke-test tests/smoke.swift && ./dist/smoke-test
+	@cd widget && ./dist/smoke-test AgentStack.pock
 	@cd widget && swiftc -parse-as-library -o dist/render-test tests/render.swift ../SharedModels/Sources/AgentBridgeModels/Models.swift Sources/*.swift -I dist -L dist/lib -lPockKit -Xlinker -rpath -Xlinker "$$PWD/dist/lib" && ./dist/render-test
 
 install:
