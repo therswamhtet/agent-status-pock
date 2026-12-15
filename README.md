@@ -135,9 +135,37 @@ or use the setting below. A query already in progress may finish.
 
 ## Configuration
 
+### Agent Stack for T3 Code
+
+The optional **Agent Stack (for T3 Code)** Pock widget shows the working agents
+in T3 Code, including delegated and provider-native subagents. Each working
+provider logo shimmers; an agent asking for your input shows an amber marker
+and stops shimmering. Tap the widget to cycle through agents and tasks.
+
+Install this project, start T3 Code on the same Mac, then run:
+
+```bash
+~/.agentbridge/scripts/connect-t3.sh
+```
+
+This grants only T3 Code's `orchestration:read` permission for 30 days.
+The connection accepts a loopback T3 Code server only. The bridge stores
+its credential in `~/.agentbridge/t3.json` with mode 0600 and writes only
+short thread titles, provider names, and statuses to the local widget state
+file. Uninstalling revokes the T3 Code session when the `t3` command is
+available. Run the setup again after the credential expires. In Pock's Manage
+Widgets, select Agent Stack to choose whether it appears and how many logos
+to show. This is an unofficial companion, not affiliated with T3 Code.
+
+Provider logos for Antigravity, Pi, Kiro, Muse, Grok Build, and fx were adapted from the
+MIT-licensed T3 Code source. Their names and logos belong to their respective
+owners; no T3 Code logo is bundled.
+
 Widget preferences are available in **Pock > Manage Widgets > Agent Status**.
 You can choose which agents appear, show or hide the Codex weekly usage and
 system CPU/RAM chips, change idle visibility, and toggle the shimmer animation.
+Scroll inside the preferences pane to reach the information and appearance
+switches when the Widgets Manager window is short.
 Turn off **Codex weekly usage** to stop future quota checks by the bridge.
 The Touch Bar updates when you change a switch. Relaunch Pock if the
 preferences pane does not appear after updating the widget.
