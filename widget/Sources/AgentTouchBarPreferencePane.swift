@@ -1,8 +1,10 @@
 import AppKit
+import PockKit
 
 /// Polished Agent Status preferences: master enable, branded agent rows,
 /// visibility policy and animation.
-final class AgentTouchBarPreferencePane: NSViewController {
+@objc(AgentTouchBarPreferencePane)
+final class AgentTouchBarPreferencePane: NSViewController, PKWidgetPreference {
 
     private static let agents: [(id: String, name: String, subtitle: String, logo: String)] = [
         ("claude", "Claude", "Anthropic Claude Code", "Claude"),
@@ -14,6 +16,8 @@ final class AgentTouchBarPreferencePane: NSViewController {
     private var agentSwitches: [NSSwitch] = []
     private var visibilityControl: NSSegmentedControl!
     private var shimmerSwitch: NSSwitch!
+    private var usageSwitch: NSSwitch!
+    private var memorySwitch: NSSwitch!
     private var dependentControls: [NSControl] = []
 
     // MARK: PKWidgetPreference compatibility
@@ -33,7 +37,7 @@ final class AgentTouchBarPreferencePane: NSViewController {
     // MARK: View
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 430))
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 550))
         root.wantsLayer = true
 
         let title = NSTextField(labelWithString: "Agent Status")
@@ -73,6 +77,29 @@ final class AgentTouchBarPreferencePane: NSViewController {
             ))
         }
 
+        let informationTitle = sectionLabel("Information")
+        usageSwitch = NSSwitch()
+        usageSwitch.target = self
+        usageSwitch.action = #selector(controlChanged)
+        dependentControls.append(usageSwitch)
+        let usageRow = settingRow(
+            icon: NSImage(systemSymbolName: "calendar", accessibilityDescription: nil),
+            title: "Codex weekly usage",
+            subtitle: "Show remaining weekly quota and time until reset",
+            control: usageSwitch
+        )
+
+        memorySwitch = NSSwitch()
+        memorySwitch.target = self
+        memorySwitch.action = #selector(controlChanged)
+        dependentControls.append(memorySwitch)
+        let memoryRow = settingRow(
+            icon: NSImage(systemSymbolName: "cpu", accessibilityDescription: nil),
+            title: "System CPU and RAM",
+            subtitle: "Show the combined CPU and memory chip",
+            control: memorySwitch
+        )
+
         let appearanceTitle = sectionLabel("Appearance")
         visibilityControl = NSSegmentedControl(labels: ["Always", "Compact", "Active only"], trackingMode: .selectOne, target: self, action: #selector(controlChanged))
         visibilityControl.segmentStyle = .rounded
@@ -102,7 +129,9 @@ final class AgentTouchBarPreferencePane: NSViewController {
         let resetButton = NSButton(title: "Reset to Defaults", target: self, action: #selector(resetTapped))
         resetButton.bezelStyle = .rounded
 
-        rows.append(contentsOf: [separator(), appearanceTitle, visibilityRow, shimmerRow, separator(), resetButton])
+        rows.append(contentsOf: [separator(), informationTitle, usageRow, memoryRow,
+                                 separator(), appearanceTitle, visibilityRow, shimmerRow,
+                                 separator(), resetButton])
 
         let stack = NSStackView(views: rows)
         stack.orientation = .vertical
@@ -178,6 +207,8 @@ final class AgentTouchBarPreferencePane: NSViewController {
         default: visibilityControl.selectedSegment = 0
         }
         shimmerSwitch.state = AgentPrefs.shimmerEnabled ? .on : .off
+        usageSwitch.state = AgentPrefs.usageEnabled ? .on : .off
+        memorySwitch.state = AgentPrefs.memoryEnabled ? .on : .off
         updateControlAvailability()
     }
 
@@ -201,6 +232,8 @@ final class AgentTouchBarPreferencePane: NSViewController {
         let modes = ["always", "compact", "active"]
         defaults.set(modes[max(visibilityControl.selectedSegment, 0)], forKey: "visibilityMode")
         defaults.set(shimmerSwitch.state == .on, forKey: "shimmerEnabled")
+        defaults.set(usageSwitch.state == .on, forKey: "usageEnabled")
+        defaults.set(memorySwitch.state == .on, forKey: "memoryEnabled")
         defaults.synchronize()
     }
 
