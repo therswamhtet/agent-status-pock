@@ -80,7 +80,17 @@ public final class AgentTouchBarWidget: NSObject, PKWidget {
             self.lastFileUpdate = Date()
             self.statusView.apply(agents: state.agents, usage: state.usage, memory: state.memory, cpuPercent: state.cpuPercent)
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(preferencesChanged),
+                                               name: AgentPrefs.changedNotification, object: nil)
         AgentTouchBarWidget.shared = self
+    }
+
+    deinit {
+        NotificationCenter.default.removeObserver(self, name: AgentPrefs.changedNotification, object: nil)
+    }
+
+    @objc private func preferencesChanged() {
+        statusView.refreshPreferences()
     }
 
     // MARK: Lifecycle
