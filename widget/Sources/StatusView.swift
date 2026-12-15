@@ -214,6 +214,15 @@ final class StatusView: NSView {
         needsLayout = true
     }
 
+    /// Re-render cached state as soon as a Pock preference changes.
+    func refreshPreferences() {
+        updateIdlePresentation()
+        refreshUsage()
+        refreshMemory()
+        refresh()
+        needsLayout = true
+    }
+
     private func updateIdlePresentation() {
         let hasAttention = activeAgents.contains { $0.status.isAttention }
         let mode = AgentPrefs.visibilityMode
