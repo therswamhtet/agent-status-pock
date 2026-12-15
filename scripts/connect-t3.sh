@@ -17,13 +17,19 @@ if [[ -z "$T3_CLI" ]]; then
 fi
 command -v python3 >/dev/null 2>&1 || { echo "Python 3 is required." >&2; exit 1; }
 
-T3_MCP_URL="$("$T3_CLI" mcp url --json 2>/dev/null | python3 -c '
+T3_MCP_ERROR="$(mktemp)"
+trap 'rm -f "$T3_MCP_ERROR"' EXIT
+T3_MCP_OUTPUT="$("$T3_CLI" mcp url --json 2>"$T3_MCP_ERROR")" || true
+T3_MCP_URL="$(printf '%s' "$T3_MCP_OUTPUT" | python3 -c '
 import json,os,pathlib,sys,urllib.parse
-url=json.load(sys.stdin)["url"]
-p=urllib.parse.urlparse(url)
-if p.scheme=="http" and p.hostname in ("localhost","127.0.0.1","::1") and p.port and p.path=="/mcp" and not (p.username or p.password or p.query or p.fragment):
-    print(url)
-    raise SystemExit(0)
+try:
+    url=json.loads(sys.stdin.read()).get("url","")
+    p=urllib.parse.urlparse(url)
+    if p.scheme=="http" and p.hostname in ("localhost","127.0.0.1","::1") and p.port and p.path=="/mcp" and not (p.username or p.password or p.query or p.fragment):
+        print(url)
+        raise SystemExit(0)
+except (ValueError,TypeError,AttributeError):
+    pass
 # T3 Connect may advertise a remote URL even when its server runs on this Mac.
 base=pathlib.Path(os.environ.get("T3CODE_HOME") or pathlib.Path.home()/".t3")
 for variant in ("userdata","dev"):
@@ -37,8 +43,15 @@ for variant in ("userdata","dev"):
             raise SystemExit(0)
     except (OSError,ValueError,KeyError,json.JSONDecodeError):
         pass
-raise SystemExit("No local T3 Code server found.")
-')" || { echo "Start T3 Code on this Mac, then run this setup again." >&2; exit 1; }
+raise SystemExit("No running local T3 Code server found.")
+')" || {
+    if [[ -s "$T3_MCP_ERROR" ]]; then
+        echo "T3 Code said:" >&2
+        cat "$T3_MCP_ERROR" >&2
+    fi
+    echo "Open T3 Code on this Mac, then try this setup again." >&2
+    exit 1
+}
 
 SESSION_JSON="$("$T3_CLI" auth session issue --scope orchestration:read --ttl 30d --label 'Agent Stack' --json)"
 [[ -n "$SESSION_JSON" ]] || { echo "T3 Code did not issue a read-only connection." >&2; exit 1; }
