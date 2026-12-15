@@ -153,6 +153,34 @@ func assertStableLayout() {
     print("layout stability: PASSED")
 }
 
+func assertPreferenceChangesHideChips() {
+    let defaults = AgentPrefs.defaults
+    let previousMemory = defaults.object(forKey: "memoryEnabled")
+    let previousUsage = defaults.object(forKey: "usageEnabled")
+    defer {
+        if let previousMemory { defaults.set(previousMemory, forKey: "memoryEnabled") }
+        else { defaults.removeObject(forKey: "memoryEnabled") }
+        if let previousUsage { defaults.set(previousUsage, forKey: "usageEnabled") }
+        else { defaults.removeObject(forKey: "usageEnabled") }
+    }
+    defaults.set(true, forKey: "memoryEnabled")
+    defaults.set(true, forKey: "usageEnabled")
+    let view = StatusView(frame: NSRect(x: 0, y: 0, width: StatusView.preferredWidth, height: 30))
+    view.apply(agents: [agent(.codex, "Codex", "bolt.fill", "10A37F", .ready,
+                              "Codex is ready", 100)],
+               usage: quota(remaining: 21, stale: false),
+               memory: memory(usedGB: 12.4, percent: 62), cpuPercent: 38)
+    let labels = view.subviews.compactMap { $0 as? ShimmerLabel }
+    precondition(!labels[1].isHidden && !labels[2].isHidden, "chips should start visible")
+    defaults.set(false, forKey: "memoryEnabled")
+    view.refreshPreferences()
+    precondition(labels[1].isHidden && !labels[2].isHidden, "RAM chip did not hide immediately")
+    defaults.set(false, forKey: "usageEnabled")
+    view.refreshPreferences()
+    precondition(labels[1].isHidden && labels[2].isHidden, "usage chip did not hide immediately")
+    print("chip preference changes: PASSED")
+}
+
 @main
 struct RenderTest {
     static func main() {
@@ -160,6 +188,7 @@ struct RenderTest {
             fatalError(String(cString: dlerror()))
         }
         assertStableLayout()
+        assertPreferenceChangesHideChips()
         let statusView = StatusView(frame: NSRect(x: 0, y: 0, width: StatusView.preferredWidth, height: 30))
 
         let window = NSWindow(contentRect: statusView.frame, styleMask: .borderless,
