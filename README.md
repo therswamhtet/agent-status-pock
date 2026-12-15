@@ -136,7 +136,11 @@ or use the setting below. A query already in progress may finish.
 ## Configuration
 
 Widget preferences are available in **Pock > Manage Widgets > Agent Status**.
-You can choose which agents appear and toggle the shimmer animation.
+You can choose which agents appear, show or hide the Codex weekly usage and
+system CPU/RAM chips, change idle visibility, and toggle the shimmer animation.
+Turn off **Codex weekly usage** to stop future quota checks by the bridge.
+Changes to the Touch Bar may take a few seconds to appear; relaunch Pock if
+the preferences pane does not appear after updating the widget.
 
 | Environment variable | Default | Purpose |
 |---|---:|---|
@@ -146,8 +150,9 @@ You can choose which agents appear and toggle the shimmer animation.
 If you change the port in the LaunchAgent plist, the widget and hooks must use
 the same port.
 
-Both chips default to on. The first setting disables quota collection and
-display. The second hides the system chip. Relaunch Pock after changing them:
+Both chips default to on. The same settings are also available from Terminal.
+The first setting disables future quota collection and display. The second
+hides the combined CPU/RAM chip. Relaunch Pock after changing them in Terminal:
 
 ```bash
 defaults write com.touchbar.agentstatus usageEnabled -bool false
