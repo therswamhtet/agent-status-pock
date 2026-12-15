@@ -190,8 +190,13 @@ private final class AgentStackView: NSView {
         }
         count.stringValue = workers.count > StackPrefs.iconLimit ? "+\(workers.count - StackPrefs.iconLimit)" : ""
         let worker = workers[min(workerIndex, workers.count - 1)]
-        detail.text = worker.status == "asking" ? "Asking for your input" :
-            "\(worker.provider.capitalized) · \(worker.status == "running" ? "Working" : worker.status.capitalized)"
+        if worker.status == "asking" {
+            detail.text = "Asking for your input"
+        } else if ["preparing", "starting", "running"].contains(worker.status) {
+            detail.text = "\(worker.provider.capitalized): \(worker.title)"
+        } else {
+            detail.text = "\(worker.provider.capitalized) · \(worker.status.capitalized)"
+        }
         detail.textColor = worker.status == "asking" ? .systemOrange : .white
         detail.setShimmering(["preparing", "starting", "running"].contains(worker.status))
         toolTip = "\(groups[groupIndex].parentTitle): \(worker.title)"
