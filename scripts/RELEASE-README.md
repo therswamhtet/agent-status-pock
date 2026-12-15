@@ -46,3 +46,11 @@ the bridge's state file as soon as you add it to the Touch Bar.
 - **No status updates.** The bridge is down or the widget is not in the bar.
   Re-run `./install.sh` and add the widget again.
 - **Codex hooks do not run.** Run `/hooks` inside Codex and trust them once.
+
+# Optional Agent Stack for T3 Code
+
+Agent Stack is a separate, unofficial Pock widget for T3 Code. It displays
+working agents, an amber marker when an agent asks for your input, and a
+shimmering provider logo while each agent works. Start T3 Code, then run
+`~/.agentbridge/scripts/connect-t3.sh` to grant local read-only access.
+Re-run that command after 30 days to renew access.
