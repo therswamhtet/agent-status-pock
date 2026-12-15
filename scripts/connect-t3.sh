@@ -3,10 +3,21 @@
 set -euo pipefail
 umask 077
 
-command -v t3 >/dev/null 2>&1 || { echo "Install and start T3 Code first (the t3 command is required)." >&2; exit 1; }
+T3_CLI="$(command -v t3 2>/dev/null || true)"
+if [[ -z "$T3_CLI" ]]; then
+    for candidate in "$HOME/.local/bin/t3" "$HOME/bin/t3" /opt/homebrew/bin/t3 /usr/local/bin/t3; do
+        if [[ -x "$candidate" ]]; then T3_CLI="$candidate"; break; fi
+    done
+fi
+if [[ -z "$T3_CLI" ]]; then
+    echo "T3 Code is installed, but its t3 command is unavailable to Terminal." >&2
+    echo "In T3 Code, open Settings → About → t3 command, choose Install/Add to PATH," >&2
+    echo "then open a new Terminal window and run this setup again." >&2
+    exit 1
+fi
 command -v python3 >/dev/null 2>&1 || { echo "Python 3 is required." >&2; exit 1; }
 
-T3_MCP_URL="$(t3 mcp url --json 2>/dev/null | python3 -c '
+T3_MCP_URL="$("$T3_CLI" mcp url --json 2>/dev/null | python3 -c '
 import json,os,pathlib,sys,urllib.parse
 url=json.load(sys.stdin)["url"]
 p=urllib.parse.urlparse(url)
@@ -29,7 +40,7 @@ for variant in ("userdata","dev"):
 raise SystemExit("No local T3 Code server found.")
 ')" || { echo "Start T3 Code on this Mac, then run this setup again." >&2; exit 1; }
 
-SESSION_JSON="$(t3 auth session issue --scope orchestration:read --ttl 30d --label 'Agent Stack' --json)"
+SESSION_JSON="$("$T3_CLI" auth session issue --scope orchestration:read --ttl 30d --label 'Agent Stack' --json)"
 [[ -n "$SESSION_JSON" ]] || { echo "T3 Code did not issue a read-only connection." >&2; exit 1; }
 export T3_MCP_URL
 OLD_SESSION_ID="$(printf '%s' "$SESSION_JSON" | python3 -c '
@@ -53,7 +64,7 @@ print(old)
 ')"
 unset SESSION_JSON
 if [[ -n "$OLD_SESSION_ID" ]]; then
-    t3 auth session revoke "$OLD_SESSION_ID" >/dev/null 2>&1 || true
+    "$T3_CLI" auth session revoke "$OLD_SESSION_ID" >/dev/null 2>&1 || true
 fi
 PLIST="$HOME/Library/LaunchAgents/com.touchbar.agentbridge.t3.plist"
 mkdir -p "$HOME/Library/LaunchAgents"
