@@ -54,3 +54,5 @@ working agents, an amber marker when an agent asks for your input, and a
 shimmering provider logo while each agent works. Start T3 Code, then run
 `~/.agentbridge/scripts/connect-t3.sh` to grant local read-only access.
 Re-run that command after 30 days to renew access.
+If Terminal cannot find `t3`, open T3 Code → Settings → About →
+**t3 command**, choose **Install/Add to PATH**, and open a new Terminal.
