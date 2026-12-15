@@ -25,7 +25,7 @@
 	<key>PKWidgetAuthor</key>
 	<string>therswamhtet</string>
 	<key>PKWidgetPreferenceClass</key>
-	<string>AgentTouchBar.AgentTouchBarPreferencePane</string>
+	<string>AgentTouchBarPreferencePane</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>15.0</string>
 	<key>NSHumanReadableCopyright</key>
