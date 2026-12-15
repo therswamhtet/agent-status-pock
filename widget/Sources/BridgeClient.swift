@@ -47,6 +47,7 @@ final class BridgeClient {
 
 enum AgentPrefs {
     static let suiteName = "com.touchbar.agentstatus"
+    static let changedNotification = Notification.Name("AgentTouchBarPreferencesChanged")
 
     static var defaults: UserDefaults {
         return UserDefaults(suiteName: suiteName) ?? .standard
