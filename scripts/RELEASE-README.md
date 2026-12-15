@@ -56,3 +56,4 @@ shimmering provider logo while each agent works. Start T3 Code, then run
 Re-run that command after 30 days to renew access.
 If Terminal cannot find `t3`, open T3 Code → Settings → About →
 **t3 command**, choose **Install/Add to PATH**, and open a new Terminal.
+T3 Code 0.1.16 is supported even though it does not have `t3 mcp url`.
