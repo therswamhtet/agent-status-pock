@@ -151,6 +151,8 @@ Install this project, start T3 Code on the same Mac, then run:
 If Terminal cannot find T3's `t3` command, open **T3 Code → Settings → About
 → t3 command**, choose **Install/Add to PATH**, then open a new Terminal
 window. The setup also checks `~/.local/bin/t3` and `~/bin/t3` directly.
+T3 Code 0.1.16 does not have `t3 mcp url`; the setup reads the running local
+server's state file when that command is unavailable.
 
 This grants only T3 Code's `orchestration:read` permission for 30 days.
 The connection accepts a loopback T3 Code server only. The bridge stores
