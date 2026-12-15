@@ -139,8 +139,8 @@ Widget preferences are available in **Pock > Manage Widgets > Agent Status**.
 You can choose which agents appear, show or hide the Codex weekly usage and
 system CPU/RAM chips, change idle visibility, and toggle the shimmer animation.
 Turn off **Codex weekly usage** to stop future quota checks by the bridge.
-Changes to the Touch Bar may take a few seconds to appear; relaunch Pock if
-the preferences pane does not appear after updating the widget.
+The Touch Bar updates when you change a switch. Relaunch Pock if the
+preferences pane does not appear after updating the widget.
 
 | Environment variable | Default | Purpose |
 |---|---:|---|
