@@ -1,6 +1,10 @@
 import AppKit
 import PockKit
 
+private final class FlippedPreferenceDocument: NSView {
+    override var isFlipped: Bool { true }
+}
+
 /// Polished Agent Status preferences: master enable, branded agent rows,
 /// visibility policy and animation.
 @objc(AgentTouchBarPreferencePane)
@@ -38,7 +42,7 @@ final class AgentTouchBarPreferencePane: NSViewController, PKWidgetPreference {
     // MARK: View
 
     override func loadView() {
-        let root = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 550))
+        let root = NSView(frame: NSRect(x: 0, y: 0, width: 520, height: 430))
         root.wantsLayer = true
 
         let title = NSTextField(labelWithString: "Agent Status")
@@ -127,24 +131,28 @@ final class AgentTouchBarPreferencePane: NSViewController, PKWidgetPreference {
             control: shimmerSwitch
         )
 
-        let resetButton = NSButton(title: "Reset to Defaults", target: self, action: #selector(resetTapped))
-        resetButton.bezelStyle = .rounded
-
         rows.append(contentsOf: [separator(), informationTitle, usageRow, memoryRow,
-                                 separator(), appearanceTitle, visibilityRow, shimmerRow,
-                                 separator(), resetButton])
+                                 separator(), appearanceTitle, visibilityRow, shimmerRow])
 
         let stack = NSStackView(views: rows)
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 9
+        let document = FlippedPreferenceDocument(frame: NSRect(x: 0, y: 0, width: 520, height: 590))
         stack.translatesAutoresizingMaskIntoConstraints = false
-        root.addSubview(stack)
+        document.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: root.topAnchor, constant: 20),
-            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
+            stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 20),
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -20),
         ])
+        let scroll = NSScrollView(frame: root.bounds)
+        scroll.autoresizingMask = [.width, .height]
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.hasHorizontalScroller = false
+        scroll.documentView = document
+        root.addSubview(scroll)
 
         view = root
         loadValues()
@@ -216,10 +224,6 @@ final class AgentTouchBarPreferencePane: NSViewController, PKWidgetPreference {
     @objc private func controlChanged() {
         saveValues()
         updateControlAvailability()
-    }
-
-    @objc private func resetTapped() {
-        reset()
     }
 
     private func saveValues() {
