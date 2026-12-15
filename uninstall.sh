@@ -1,16 +1,29 @@
 #!/bin/bash
-# Removes Agent Touch Bar: LaunchAgent, bridge files, widget, and agent hook
-# entries added by install.sh (Claude Code / Codex / opencode).
 set -euo pipefail
+umask 077
 
+ROOT="$(cd "$(dirname "$0")" && pwd)"
 PLIST="$HOME/Library/LaunchAgents/com.touchbar.agentbridge.plist"
+T3_PLIST="$HOME/Library/LaunchAgents/com.touchbar.agentbridge.t3.plist"
+
+echo "==> Removing Claude Code and Codex hooks"
+python3 "$ROOT/scripts/merge_agent_hooks.py" uninstall
 
 echo "==> Stopping AgentBridge"
 launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
+launchctl bootout "gui/$(id -u)" "$T3_PLIST" 2>/dev/null || true
 rm -f "$PLIST"
+rm -f "$T3_PLIST"
+if command -v t3 >/dev/null 2>&1 && [[ -f "$HOME/.agentbridge/t3.json" ]]; then
+    T3_SESSION_ID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("sessionId",""))' "$HOME/.agentbridge/t3.json" 2>/dev/null || true)"
+    if [[ -n "$T3_SESSION_ID" ]]; then
+        t3 auth session revoke "$T3_SESSION_ID" >/dev/null 2>&1 || true
+    fi
+fi
 
 echo "==> Removing Pock widget"
 rm -rf "$HOME/Library/Application Support/Pock/Widgets/AgentTouchBar.pock"
+rm -rf "$HOME/Library/Application Support/Pock/Widgets/AgentStack.pock"
 
 echo "==> Removing opencode plugin"
 OPENCODE_PLUGIN="$HOME/.config/opencode/plugins/agentbridge.js"
@@ -19,59 +32,6 @@ if [[ -f "$OPENCODE_PLUGIN.bak-agentbridge" ]]; then
     mv "$OPENCODE_PLUGIN.bak-agentbridge" "$OPENCODE_PLUGIN"
     echo "    restored the previous opencode plugin"
 fi
-
-echo "==> Removing Claude Code hooks"
-python3 - "$HOME/.claude/settings.json" <<'PYEOF'
-import json, os, sys
-path = sys.argv[1]
-if not os.path.exists(path):
-    sys.exit(0)
-with open(path) as f:
-    settings = json.load(f)
-hooks = settings.get("hooks", {})
-for event in list(hooks.keys()):
-    hooks[event] = [e for e in hooks[event]
-                    if "agentbridge-hook.py" not in json.dumps(e)]
-    if not hooks[event]:
-        del hooks[event]
-if not hooks:
-    settings.pop("hooks", None)
-temp_path = path + ".tmp-agentbridge"
-with open(temp_path, "w") as f:
-    json.dump(settings, f, indent=2)
-    f.write("\n")
-os.replace(temp_path, path)
-os.remove(path + ".bak-agentbridge") if os.path.exists(path + ".bak-agentbridge") else None
-print("    removed AgentBridge hook entries")
-PYEOF
-
-echo "==> Removing Codex hooks"
-python3 - "$HOME/.codex/hooks.json" <<'PYEOF'
-import json, os, sys
-path = sys.argv[1]
-if not os.path.exists(path):
-    sys.exit(0)
-with open(path) as f:
-    document = json.load(f)
-hooks = document.get("hooks", {})
-for event in list(hooks):
-    hooks[event] = [e for e in hooks[event]
-                    if "agentbridge-hook.py" not in json.dumps(e)]
-    if not hooks[event]:
-        del hooks[event]
-if not hooks and set(document) == {"hooks"}:
-    os.remove(path)
-    print("    removed ~/.codex/hooks.json")
-else:
-    if not hooks:
-        document.pop("hooks", None)
-    temp_path = path + ".tmp-agentbridge"
-    with open(temp_path, "w") as f:
-        json.dump(document, f, indent=2)
-        f.write("\n")
-    os.replace(temp_path, path)
-    print("    removed AgentBridge hook entries")
-PYEOF
 
 echo "==> Removing bridge files"
 rm -rf "$HOME/.agentbridge"

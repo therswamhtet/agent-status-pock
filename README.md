@@ -24,9 +24,9 @@
 ## Install
 
 Requirements: macOS 15 or newer, a MacBook Pro with a Touch Bar,
-[Pock](https://pock.app) 0.9.0-22 or later, and Python 3. Python is used only to
-merge agent hook settings; it is available with Xcode Command Line Tools or
-from [python.org](https://www.python.org/downloads/macos/).
+[Pock](https://pock.app) 0.9.0-22 or later, and Python 3.8 or newer.
+To migrate or remove AgentBridge entries in Codex `config.toml`, use
+[Python 3.11 or newer](https://www.python.org/downloads/macos/) as `python3`.
 
 Run one command in Terminal. It downloads the latest prebuilt universal release,
 installs the widget and local bridge, configures **Claude Code, Codex CLI, and
@@ -73,14 +73,15 @@ cd agent-status-pock
 ./install.sh
 ```
 
-A source build requires Xcode Command Line Tools and Python 3.
+A source build also requires Xcode Command Line Tools.
 
 ## Features
 
 - **Live activity:** shows thinking, answering, editing, reading, searching, and shell execution with a subtle shimmer.
+- **Usage at a glance:** shows the remaining Codex weekly allowance, CPU usage, and memory pressure beside the agent status.
 - **Question alerts:** turns amber when an agent needs input so you know to return to the terminal.
 - **Multi-agent status:** follows the most recently active agent; tap the widget to cycle through active agents.
-- **Native and local:** the bridge listens only on `127.0.0.1`; no account, cloud service, or telemetry.
+- **Local activity:** the bridge listens only on `127.0.0.1`. Optional quota updates use your signed-in Codex CLI.
 - **Universal release:** includes arm64 and x86_64 binaries with no compiler required.
 - **Broad Pock compatibility:** resolves PockKit symbols at load time instead of binding to a specific Pock build.
 
@@ -88,13 +89,20 @@ A source build requires Xcode Command Line Tools and Python 3.
 
 ```text
 Claude Code ── hooks ──┐
-Codex CLI  ─── hooks ──┼──> AgentBridge (127.0.0.1:3939) <── Pock widget
-opencode   ─── plugin ─┘              local HTTP polling
+Codex CLI  ─── hooks ──┼──> agentbridge-hook ──> AgentBridge (127.0.0.1:3939)
+opencode   ─── plugin ─┘                              │
+                                          ~/.agentbridge/state.json
+                                                      │ DispatchSource
+                                                      ▼
+                                                 Pock widget
 ```
 
-Agent hooks send small activity events to AgentBridge. The Pock widget polls
-the local bridge every 300 ms and renders the latest agent state. AgentBridge
-runs as a per-user macOS LaunchAgent from `~/.agentbridge`.
+Agent hooks send small activity events through a lightweight local CLI to
+AgentBridge. The bridge atomically writes `~/.agentbridge/state.json` on
+every change (plus a 1s tick for time-based expiry); the Pock widget watches
+that file and renders immediately. HTTP `/v1/state` remains for debugging and
+as a fallback. AgentBridge runs as a per-user macOS LaunchAgent from
+`~/.agentbridge`.
 
 | Activity | Claude Code | Codex CLI | OpenCode |
 |---|---:|---:|---:|
@@ -116,17 +124,77 @@ file paths or notification text. The bridge no longer writes event history.
 Upgrades leave any old `~/.agentbridge/logs/events.log` untouched. It may contain
 sensitive text. Remove it if you no longer need it.
 
+Weekly quota monitoring is on by default. At startup and at most once every
+10 minutes, the bridge asks `codex app-server` for account rate limits. This
+can contact the Codex service. Between queries or if one fails, the bridge
+checks local session files in `~/.codex/sessions` every two minutes. It reads
+file tails locally to find the newest weekly reading, not to send conversation
+text. A five-hour window alone does not produce a weekly indicator. To prevent
+both sources from being queried, set `usageEnabled` to false before installation
+or use the setting below. A query already in progress may finish.
+
 ## Configuration
 
+### Agent Stack for T3 Code
+
+The optional **Agent Stack (for T3 Code)** Pock widget shows the working agents
+in T3 Code, including delegated and provider-native subagents. Each working
+provider logo shimmers; an agent asking for your input shows an amber marker
+and stops shimmering. Tap the widget to cycle through agents and tasks.
+
+Install this project, start T3 Code on the same Mac, then run:
+
+```bash
+~/.agentbridge/scripts/connect-t3.sh
+```
+
+If Terminal cannot find T3's `t3` command, open **T3 Code → Settings → About
+→ t3 command**, choose **Install/Add to PATH**, then open a new Terminal
+window. The setup also checks `~/.local/bin/t3` and `~/bin/t3` directly.
+T3 Code 0.1.16 does not have `t3 mcp url`; the setup reads the running local
+server's state file when that command is unavailable.
+
+This grants only T3 Code's `orchestration:read` permission for 30 days.
+The connection accepts a loopback T3 Code server only. The bridge stores
+its credential in `~/.agentbridge/t3.json` with mode 0600 and writes only
+short thread titles, provider names, and statuses to the local widget state
+file. Uninstalling revokes the T3 Code session when the `t3` command is
+available. Run the setup again after the credential expires. In Pock's Manage
+Widgets, select Agent Stack to choose whether it appears and how many logos
+to show. This is an unofficial companion, not affiliated with T3 Code.
+
+Provider logos for Antigravity, Pi, Kiro, Muse, Grok Build, and fx were adapted from the
+MIT-licensed T3 Code source. Their names and logos belong to their respective
+owners; no T3 Code logo is bundled.
+
 Widget preferences are available in **Pock > Manage Widgets > Agent Status**.
-You can choose which agents appear and toggle the shimmer animation.
+You can choose which agents appear, show or hide the Codex weekly usage and
+system CPU/RAM chips, change idle visibility, and toggle the shimmer animation.
+Scroll inside the preferences pane to reach the information and appearance
+switches when the Widgets Manager window is short.
+Turn off **Codex weekly usage** to stop future quota checks by the bridge.
+The Touch Bar updates when you change a switch. Relaunch Pock if the
+preferences pane does not appear after updating the widget.
 
 | Environment variable | Default | Purpose |
 |---|---:|---|
 | `AGENTBRIDGE_PORT` | `3939` | Local bridge port |
+| `AGENTBRIDGE_STATE` | `~/.agentbridge/state.json` | State file the widget watches |
 
 If you change the port in the LaunchAgent plist, the widget and hooks must use
 the same port.
+
+Both chips default to on. The same settings are also available from Terminal.
+The first setting disables future quota collection and display. The second
+hides the combined CPU/RAM chip. Relaunch Pock after changing them in Terminal:
+
+```bash
+defaults write com.touchbar.agentstatus usageEnabled -bool false
+defaults write com.touchbar.agentstatus memoryEnabled -bool false
+```
+
+Restore them with `defaults delete com.touchbar.agentstatus usageEnabled` (or
+`memoryEnabled`).
 
 ## Troubleshooting
 

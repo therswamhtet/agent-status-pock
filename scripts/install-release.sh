@@ -10,7 +10,7 @@ if [[ ! -d "$ROOT/AgentTouchBar.pock" && -d "$ROOT/../AgentTouchBar.pock" ]]; th
     ROOT="$(cd "$ROOT/.." && pwd)"
 fi
 INSTALL_DIR="$HOME/.agentbridge"
-HOOK_PATH="$INSTALL_DIR/hooks/agentbridge-hook.py"
+HOOK_PATH="$INSTALL_DIR/bin/agentbridge-hook"
 
 die() {
     echo "Error: $*" >&2
@@ -23,21 +23,31 @@ MACOS_MAJOR="$(sw_vers -productVersion | cut -d. -f1)"
 command -v python3 >/dev/null 2>&1 || die "Python 3 is required."
 command -v curl >/dev/null 2>&1 || die "curl is required to verify AgentBridge."
 [[ -x "$ROOT/bin/agentbridge" ]] || die "The release is missing bin/agentbridge."
+[[ -x "$ROOT/bin/agentbridge-hook" ]] || die "The release is missing bin/agentbridge-hook."
 [[ -d "$ROOT/AgentTouchBar.pock" ]] || die "The release is missing AgentTouchBar.pock."
+[[ -d "$ROOT/AgentStack.pock" ]] || die "The release is missing AgentStack.pock."
 
 echo "==> Installing bridge to $INSTALL_DIR"
-mkdir -p "$INSTALL_DIR/bin" "$INSTALL_DIR/hooks" "$INSTALL_DIR/logs"
+mkdir -p "$INSTALL_DIR/bin" "$INSTALL_DIR/logs" "$INSTALL_DIR/scripts"
 chmod 700 "$INSTALL_DIR" "$INSTALL_DIR/logs"
 if [[ ! -f "$INSTALL_DIR/token" ]]; then
-    python3 -c 'import secrets, sys; open(sys.argv[1], "x").write(secrets.token_hex(32))' "$INSTALL_DIR/token"
+    python3 -c 'import secrets,sys;open(sys.argv[1],"x").write(secrets.token_hex(32))' "$INSTALL_DIR/token"
 fi
 chmod 600 "$INSTALL_DIR/token"
 grep -Eq '^[a-f0-9]{64}$' "$INSTALL_DIR/token" || die "Invalid local AgentBridge key."
-
 cp "$ROOT/bin/agentbridge" "$INSTALL_DIR/bin/agentbridge"
-cp "$ROOT/hooks/agentbridge-hook.py" "$HOOK_PATH"
+cp "$ROOT/bin/agentbridge-hook" "$HOOK_PATH"
+cp "$ROOT/scripts/merge_agent_hooks.py" "$INSTALL_DIR/scripts/"
+cp "$ROOT/scripts/t3_stack.py" "$INSTALL_DIR/scripts/"
+cp "$ROOT/scripts/connect-t3.sh" "$INSTALL_DIR/scripts/"
 cp "$ROOT/uninstall.sh" "$INSTALL_DIR/uninstall.sh"
 chmod +x "$HOOK_PATH" "$INSTALL_DIR/bin/agentbridge" "$INSTALL_DIR/uninstall.sh"
+chmod +x "$INSTALL_DIR/scripts/t3_stack.py" "$INSTALL_DIR/scripts/connect-t3.sh"
+T3_PLIST="$HOME/Library/LaunchAgents/com.touchbar.agentbridge.t3.plist"
+if [[ -f "$T3_PLIST" ]]; then
+    launchctl bootout "gui/$(id -u)" "$T3_PLIST" 2>/dev/null || true
+    launchctl bootstrap "gui/$(id -u)" "$T3_PLIST"
+fi
 
 echo "==> Installing LaunchAgent"
 mkdir -p "$HOME/Library/LaunchAgents"
@@ -72,64 +82,14 @@ echo "==> Installing Pock widget"
 mkdir -p "$HOME/Library/Application Support/Pock/Widgets"
 rm -rf "$HOME/Library/Application Support/Pock/Widgets/AgentTouchBar.pock"
 cp -R "$ROOT/AgentTouchBar.pock" "$HOME/Library/Application Support/Pock/Widgets/"
+rm -rf "$HOME/Library/Application Support/Pock/Widgets/AgentStack.pock"
+cp -R "$ROOT/AgentStack.pock" "$HOME/Library/Application Support/Pock/Widgets/"
 echo "    AgentTouchBar.pock copied"
+echo "    AgentStack.pock copied"
 
-echo "==> Installing Claude Code hooks"
-CLAUDE_SETTINGS="$HOME/.claude/settings.json"
-python3 - "$CLAUDE_SETTINGS" "$ROOT/hooks/claude/settings.hooks.json" <<'PYEOF'
-import json, os, shutil, sys
-settings_path, snippet_path = sys.argv[1], sys.argv[2]
-with open(snippet_path) as f:
-    snippet = json.load(f)
-settings = {}
-if os.path.exists(settings_path):
-    with open(settings_path) as f:
-        settings = json.load(f)
-    backup = settings_path + ".bak-agentbridge"
-    if not os.path.exists(backup):
-        shutil.copy2(settings_path, backup)
-hooks = settings.setdefault("hooks", {})
-for event, entries in snippet["hooks"].items():
-    hooks.setdefault(event, [])
-    for entry in entries:
-        if entry not in hooks[event]:
-            hooks[event].append(entry)
-os.makedirs(os.path.dirname(settings_path), exist_ok=True)
-temp_path = settings_path + ".tmp-agentbridge"
-with open(temp_path, "x") as f:
-    json.dump(settings, f, indent=2)
-    f.write("\n")
-os.replace(temp_path, settings_path)
-print("    merged into ~/.claude/settings.json")
-PYEOF
-
-echo "==> Installing Codex hooks"
-CODEX_HOOKS="$HOME/.codex/hooks.json"
-python3 - "$CODEX_HOOKS" "$ROOT/hooks/codex/hooks.json.template" "$HOOK_PATH" <<'PYEOF'
-import json, os, sys
-path, template_path, hook_path = sys.argv[1], sys.argv[2], sys.argv[3]
-with open(template_path) as f:
-    template = json.loads(f.read().replace("@@HOOK_PATH@@", hook_path))
-hooks = {}
-if os.path.exists(path):
-    with open(path) as f:
-        hooks = json.load(f)
-events = hooks.setdefault("hooks", {})
-for event, entries in template["hooks"].items():
-    events.setdefault(event, [])
-    events[event] = [entry for entry in events[event]
-                     if hook_path not in json.dumps(entry)]
-    for entry in entries:
-        if entry not in events[event]:
-            events[event].append(entry)
-os.makedirs(os.path.dirname(path), exist_ok=True)
-temp_path = path + ".tmp-agentbridge"
-with open(temp_path, "x") as f:
-    json.dump(hooks, f, indent=2)
-    f.write("\n")
-os.replace(temp_path, path)
-print("    wrote ~/.codex/hooks.json (run /hooks in Codex to trust the new hooks)")
-PYEOF
+echo "==> Installing Claude Code and Codex hooks"
+python3 "$ROOT/scripts/merge_agent_hooks.py" install "$ROOT"
+rm -f "$INSTALL_DIR/hooks/agentbridge-hook.py"
 
 echo "==> Installing opencode plugin"
 mkdir -p "$HOME/.config/opencode/plugins"
@@ -158,3 +118,5 @@ echo "     Customize Pock…"
 echo "  2. In Codex, run /hooks and trust the AgentBridge hooks."
 echo "  3. Restart Claude Code / Codex CLI / OpenCode sessions."
 echo "  4. Uninstall at any time with: $INSTALL_DIR/uninstall.sh"
+echo "  5. To connect the optional Agent Stack widget to T3 Code, start T3 Code"
+echo "     and run: $INSTALL_DIR/scripts/connect-t3.sh"
