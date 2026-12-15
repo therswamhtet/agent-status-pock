@@ -78,8 +78,16 @@ grep -Eq '^[a-f0-9]{64}$' "$INSTALL_DIR/token" || die "Invalid local AgentBridge
 cp "$ROOT/bridge/.build/release/AgentBridge" "$INSTALL_DIR/bin/agentbridge"
 cp "$ROOT/bridge/.build/release/AgentBridgeHook" "$HOOK_PATH"
 cp "$ROOT/scripts/merge_agent_hooks.py" "$INSTALL_DIR/scripts/"
+cp "$ROOT/scripts/t3_stack.py" "$INSTALL_DIR/scripts/"
+cp "$ROOT/scripts/connect-t3.sh" "$INSTALL_DIR/scripts/"
 cp "$ROOT/uninstall.sh" "$INSTALL_DIR/uninstall.sh"
 chmod +x "$HOOK_PATH" "$INSTALL_DIR/bin/agentbridge" "$INSTALL_DIR/uninstall.sh"
+chmod +x "$INSTALL_DIR/scripts/t3_stack.py" "$INSTALL_DIR/scripts/connect-t3.sh"
+T3_PLIST="$HOME/Library/LaunchAgents/com.touchbar.agentbridge.t3.plist"
+if [[ -f "$T3_PLIST" ]]; then
+    launchctl bootout "gui/$(id -u)" "$T3_PLIST" 2>/dev/null || true
+    launchctl bootstrap "gui/$(id -u)" "$T3_PLIST"
+fi
 
 echo "==> Installing LaunchAgent"
 mkdir -p "$HOME/Library/LaunchAgents"
@@ -110,7 +118,7 @@ launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "    AgentBridge daemon started on http://127.0.0.1:3939"
 
-echo "==> Building and installing Pock widget"
+echo "==> Building and installing Pock widgets"
 (cd "$ROOT/widget" && ./build.sh --install)
 
 echo "==> Installing Claude Code and Codex hooks"
@@ -144,3 +152,5 @@ echo "     Customize Pock…"
 echo "  2. In Codex, run /hooks and trust the AgentBridge hooks."
 echo "  3. Restart Claude Code / Codex CLI / OpenCode sessions."
 echo "  4. Uninstall at any time with: $INSTALL_DIR/uninstall.sh"
+echo "  5. To connect the optional Agent Stack widget to T3 Code, start T3 Code"
+echo "     and run: $INSTALL_DIR/scripts/connect-t3.sh"
