@@ -24,17 +24,25 @@ private final class ValueBox: @unchecked Sendable {
 
 /// Keeps a Codex quota reading available for the Touch Bar.
 ///
-/// Two independent sources, cheapest first:
+/// Two independent sources:
 ///
 /// 1. **Session snapshots** — every Codex run records the official
 ///    `rate_limits` payload into `~/.codex/sessions/<Y>/<M>/<D>/*.jsonl`.
-///    Reading the newest one costs a tail-read of a local file and reflects
-///    the quota as of the last Codex activity.
+///    Compare the latest observations in recently modified session files.
 /// 2. **Live account query** — `codex app-server --stdio` plus the
 ///    `account/rateLimits/read` JSON-RPC method. Authoritative and current,
 ///    but needs network access to the account backend, so it is attempted
 ///    at a slower cadence and always falls back to (1) on failure.
-final class UsageMonitor: @unchecked Sendable {
+public final class UsageMonitor: @unchecked Sendable {
+
+    private let preferences: UserDefaults
+    var enabled: Bool {
+        preferences.object(forKey: "usageEnabled") == nil || preferences.bool(forKey: "usageEnabled")
+    }
+
+    public init(preferences: UserDefaults = UserDefaults(suiteName: "com.touchbar.agentstatus") ?? .standard) {
+        self.preferences = preferences
+    }
 
     private let lock = NSLock()
     private var cached: UsageInfo?
@@ -55,11 +63,11 @@ final class UsageMonitor: @unchecked Sendable {
     private var codexBinaryPath: String?
     private var didResolveBinary = false
     /// Invoked after a new reading is stored. Must not re-enter UsageMonitor.
-    var onStateChange: (() -> Void)?
+    public var onStateChange: (() -> Void)?
 
     // MARK: Lifecycle
 
-    func start() {
+    public func start() {
         stateQueue.async { [weak self] in
             guard let self else { return }
             self.refresh(forceLive: true)
@@ -75,7 +83,8 @@ final class UsageMonitor: @unchecked Sendable {
         }
     }
 
-    func snapshot() -> UsageInfo? {
+    public func snapshot() -> UsageInfo? {
+        guard enabled else { return nil }
         lock.lock()
         defer { lock.unlock() }
         guard let cached else { return nil }
@@ -88,6 +97,13 @@ final class UsageMonitor: @unchecked Sendable {
     // MARK: Refresh
 
     private func refresh(forceLive: Bool) {
+        guard enabled else {
+            lock.lock()
+            cached = nil
+            lock.unlock()
+            lastLiveAttempt = 0
+            return
+        }
         let now = Date().timeIntervalSince1970
 
         if forceLive || now - lastLiveAttempt >= liveInterval {
@@ -97,7 +113,8 @@ final class UsageMonitor: @unchecked Sendable {
                 return
             }
         }
-        if let recorded = readSessionSnapshot() {
+        let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex/sessions")
+        if enabled, let recorded = readSessionSnapshot(in: root, now: Date()) {
             store(recorded)
         }
     }
@@ -232,33 +249,21 @@ final class UsageMonitor: @unchecked Sendable {
         }
     }
 
-    private func usage(fromLive payload: [String: Any]) -> UsageInfo? {
+    func usage(fromLive payload: [String: Any]) -> UsageInfo? {
         let byID = payload["rateLimitsByLimitId"] as? [String: Any]
         let limit = (byID?["codex"] as? [String: Any]) ?? (payload["rateLimits"] as? [String: Any])
-        guard let limit, let primary = limit["primary"] as? [String: Any] else { return nil }
-        let credits = limit["credits"] as? [String: Any]
-        return makeInfo(
-            usedPercent: number(primary["usedPercent"]),
-            windowMinutes: number(primary["windowDurationMins"]),
-            resetsAt: number(primary["resetsAt"]),
-            planType: limit["planType"] as? String,
-            unlimited: (credits?["unlimited"] as? Bool) ?? false,
-            source: "live",
-            fetchedAt: Date().timeIntervalSince1970
-        )
+        guard let limit else { return nil }
+        return weekly(limit, live: true, fetchedAt: Date().timeIntervalSince1970)
     }
 
     // MARK: Session snapshot
 
-    private func readSessionSnapshot() -> UsageInfo? {
-        let calendar = Calendar.current
-        let root = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".codex/sessions")
+    func readSessionSnapshot(in root: URL, now: Date) -> UsageInfo? {
+        let calendar = Calendar(identifier: .gregorian)
         let manager = FileManager.default
-
-        // Session filenames embed their start timestamp, so a descending
-        // name sort lists the most recent run first.
+        var files: [(url: URL, modified: Date)] = []
         for offset in 0..<7 {
-            guard let day = calendar.date(byAdding: .day, value: -offset, to: Date()) else { continue }
+            guard let day = calendar.date(byAdding: .day, value: -offset, to: now) else { continue }
             let parts = calendar.dateComponents([.year, .month, .day], from: day)
             guard let year = parts.year, let month = parts.month, let dayOfMonth = parts.day else { continue }
             let directory = root
@@ -266,24 +271,29 @@ final class UsageMonitor: @unchecked Sendable {
                 .appendingPathComponent(String(format: "%02d", month))
                 .appendingPathComponent(String(format: "%02d", dayOfMonth))
 
-            guard let names = try? manager.contentsOfDirectory(atPath: directory.path) else { continue }
-            let sessions = names.filter { $0.hasSuffix(".jsonl") }.sorted(by: >)
-
-            for name in sessions.prefix(3) {
-                let url = directory.appendingPathComponent(name)
-                if let info = usageFromSessionFile(url) { return info }
+            let keys: Set<URLResourceKey> = [.contentModificationDateKey, .isRegularFileKey, .isSymbolicLinkKey]
+            guard let urls = try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: Array(keys)) else { continue }
+            for url in urls where url.pathExtension == "jsonl" {
+                guard let attrs = try? url.resourceValues(forKeys: keys), attrs.isRegularFile == true,
+                      attrs.isSymbolicLink != true, let modified = attrs.contentModificationDate else { continue }
+                files.append((url, modified))
             }
         }
-        return nil
+        var newest: UsageInfo?
+        for file in files.sorted(by: { $0.modified > $1.modified }).prefix(21) {
+            let modified = file.modified.timeIntervalSince1970
+            if let newest, modified < newest.fetchedAt { break }
+            if let info = usageFromSessionFile(file.url, fallbackObservedAt: modified),
+               info.fetchedAt > (newest?.fetchedAt ?? 0) {
+                newest = info
+            }
+        }
+        return newest
     }
 
-    private func usageFromSessionFile(_ url: URL) -> UsageInfo? {
+    private func usageFromSessionFile(_ url: URL, fallbackObservedAt: TimeInterval) -> UsageInfo? {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
-
-        // Used when the record itself carries no usable timestamp.
-        let fallbackObservedAt = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?
-            .contentModificationDate?.timeIntervalSince1970 ?? Date().timeIntervalSince1970
 
         // The quota payload is appended as sessions progress, so the tail is
         // where the freshest reading lives.
@@ -300,7 +310,7 @@ final class UsageMonitor: @unchecked Sendable {
             guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)),
                   let limits = findRateLimits(in: object) else { continue }
             let observedAt = Self.observedAt(from: object, fallback: fallbackObservedAt)
-            if let info = usage(fromRecorded: limits, observedAt: observedAt) { return info }
+            if let info = weekly(limits, live: false, fetchedAt: observedAt) { return info }
         }
         return nil
     }
@@ -336,44 +346,24 @@ final class UsageMonitor: @unchecked Sendable {
         return nil
     }
 
-    private func usage(fromRecorded limits: [String: Any], observedAt: TimeInterval) -> UsageInfo? {
-        guard let primary = limits["primary"] as? [String: Any] else { return nil }
+    private func weekly(_ limits: [String: Any], live: Bool, fetchedAt: TimeInterval) -> UsageInfo? {
+        if let limitID = limits[live ? "limitId" : "limit_id"] as? String, limitID != "codex" { return nil }
+        let minutes = live ? "windowDurationMins" : "window_minutes"
+        let windows = ["primary", "secondary"].compactMap { limits[$0] as? [String: Any] }
+        guard let window = windows.first(where: { number($0[minutes]) == 10_080 }),
+              let used = number(window[live ? "usedPercent" : "used_percent"]),
+              (0...100).contains(used) else { return nil }
         let credits = limits["credits"] as? [String: Any]
-        return makeInfo(
-            usedPercent: number(primary["used_percent"]),
-            windowMinutes: number(primary["window_minutes"]),
-            resetsAt: number(primary["resets_at"]),
-            planType: limits["plan_type"] as? String,
-            unlimited: (credits?["unlimited"] as? Bool) ?? false,
-            source: "session",
-            fetchedAt: observedAt
-        )
-    }
-
-    // MARK: Helpers
-
-    private func makeInfo(
-        usedPercent: Double?,
-        windowMinutes: Double?,
-        resetsAt: Double?,
-        planType: String?,
-        unlimited: Bool,
-        source: String,
-        fetchedAt: TimeInterval
-    ) -> UsageInfo? {
-        guard let windowMinutes, windowMinutes > 0 else { return nil }
-
-        let used = min(max(usedPercent ?? 0, 0), 100)
-        let remaining = unlimited ? 100 : Int((100 - used).rounded())
+        let unlimited = (credits?["unlimited"] as? Bool) ?? false
         return UsageInfo(
-            remainingPercent: remaining,
+            remainingPercent: unlimited ? 100 : Int((100 - used).rounded()),
             usedPercent: Int(used.rounded()),
-            windowMinutes: windowMinutes,
-            resetsAt: resetsAt,
-            planType: planType,
+            windowMinutes: 10_080,
+            resetsAt: number(window[live ? "resetsAt" : "resets_at"]),
+            planType: limits[live ? "planType" : "plan_type"] as? String,
             unlimited: unlimited,
             stale: false,
-            source: source,
+            source: live ? "live" : "session",
             fetchedAt: fetchedAt
         ).rolledOver(now: Date().timeIntervalSince1970)
     }

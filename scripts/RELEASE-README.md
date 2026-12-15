@@ -9,10 +9,15 @@ the AgentBridge daemon (universal arm64 + x86_64) and the agent hooks.
 
 - macOS 15 or newer on a MacBook Pro with a Touch Bar
 - Pock 0.9.0-22 or later
-- Python 3 (from Xcode Command Line Tools or python.org)
+- Python 3.8+ (3.11+ to edit existing AgentBridge entries in Codex `config.toml`)
 - At least one of: Claude Code, Codex CLI, OpenCode
 
 ## Install
+
+By default, AgentBridge reads local Codex session files for weekly quota and
+asks the Codex CLI to refresh account limits, which can access the network.
+To disable both, run `defaults write com.touchbar.agentstatus usageEnabled -bool false`
+before installing.
 
 ```bash
 chmod +x install.sh uninstall.sh
