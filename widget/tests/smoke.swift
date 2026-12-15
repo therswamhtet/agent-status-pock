@@ -50,6 +50,11 @@ guard bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") != nil e
 guard bundle.object(forInfoDictionaryKey: "CFBundleDisplayName") != nil
     || bundle.object(forInfoDictionaryKey: "CFBundleName") != nil else { fatalError("missing display name") }
 print("3. Info.plist keys OK (Pock's PKWidgetInfo checks pass)")
+guard let preferenceName = bundle.object(forInfoDictionaryKey: "PKWidgetPreferenceClass") as? String,
+      NSClassFromString(preferenceName) != nil else {
+    fatalError("Pock cannot find the widget preferences class")
+}
+print("   Preferences class: \(preferenceName)")
 
 // 4. Instantiate the principal class (what Pock does for each widget).
 guard let cls = bundle.principalClass as? NSObject.Type else {
