@@ -196,6 +196,18 @@ func assertStackSelection() {
     defer { defaults.removePersistentDomain(forName: StackPrefs.domain) }
     defaults.set(2, forKey: "iconLimit")
     let view = AgentStackView(frame: NSRect(x: 0, y: 0, width: 315, height: 30))
+    let window = NSWindow(contentRect: view.frame, styleMask: .borderless,
+                          backing: .buffered, defer: false)
+    window.contentView = view
+    defer { window.orderOut(nil) }
+    func capture(_ file: String) {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        snapshot(view, width: 315, file: file)
+        precondition(stripLit(file, contentWidth: 315, startFraction: 0.11, endFraction: 0.19) > 40,
+                     "missing provider icon")
+        precondition(stripLit(file, contentWidth: 315, startFraction: 0.51, endFraction: 1.0) > 60,
+                     "missing agent detail")
+    }
     let workers = ["Review", "Build", "Check"].map {
         T3Worker(id: $0, provider: "pi", title: $0, status: "asking")
     }
@@ -209,7 +221,9 @@ func assertStackSelection() {
     update([group, other])
     let overflow = view.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == "+1" }
     precondition(overflow?.textColor == NSColor.systemOrange)
-    snapshot(view, width: 315, file: "render-stack-asking.png")
+    capture("render-stack-asking.png")
+    precondition(stripLit("render-stack-asking.png", contentWidth: 315,
+                          startFraction: 0.42, endFraction: 0.50) > 15, "missing overflow count")
     view.nextWorker()
     update([group, other])
     precondition(view.toolTip == "Task: Build")
@@ -217,7 +231,7 @@ func assertStackSelection() {
     precondition(view.toolTip == "Task: Build")
     update([other])
     precondition(view.toolTip == "Other: Run")
-    snapshot(view, width: 315, file: "render-stack-running.png")
+    capture("render-stack-running.png")
     print("stack selection and overflow: PASSED")
 }
 
