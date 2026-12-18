@@ -49,10 +49,9 @@ def managed(item, agent):
         args = args[1:]
     if len(args) != 2 or args[1] != agent:
         return False
-    executable = args[0]
-    if executable.endswith(('/.agentbridge/hooks/agentbridge-hook.py', '/.agentbridge/bin/agentbridge-hook')):
-        return True
-    return not executable.startswith('/') and Path(executable).name == 'agentbridge-hook'
+    return any(args[0] == f'{home}/.agentbridge/{relative}'
+               for home in (Path.home().as_posix(), '~', '$HOME', '${HOME}')
+               for relative in ('hooks/agentbridge-hook.py', 'bin/agentbridge-hook'))
 
 
 def without_managed(groups, agent):
@@ -80,9 +79,11 @@ def merge_json(path, agent, additions, covered=()):
     changed = False
     for event in list(events) + [key for key in additions if key not in events]:
         groups = events.get(event, [])
-        if not isinstance(groups, list) and (covered or event not in additions):
+        if not isinstance(groups, list):
+            if event in additions:
+                raise ValueError(f"Invalid hooks.{event} in {path}; expected an array, leaving it untouched")
             continue
-        kept = without_managed(groups if isinstance(groups, list) else [], agent)
+        kept = without_managed(groups, agent)
         if covered and kept == groups:
             continue
         for group in additions.get(event, []):

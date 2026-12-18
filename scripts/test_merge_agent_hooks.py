@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import merge_agent_hooks as hooks
 
 ROOT = Path(__file__).resolve().parents[1]
-HOOK = "/Users/sample/.agentbridge/bin/agentbridge-hook"
+HOOK = (Path.home() / ".agentbridge/bin/agentbridge-hook").as_posix()
 LEGACY = "/usr/bin/python3 $HOME/.agentbridge/hooks/agentbridge-hook.py codex"
 
 
@@ -74,14 +74,36 @@ class InstallerTests(unittest.TestCase):
             }
         })
 
-    def test_wrong_typed_event_is_replaced(self):
-        path = self.write_json("settings.json", {"hooks": {"PreToolUse": {"foo": 1}}})
-        quiet(hooks.install_claude, path, self.claude_snippet())
-        settings = self.read_json(path)
-        entries = settings["hooks"]["PreToolUse"]
-        self.assertIsInstance(entries, list)
-        self.assertNotIn("foo", entries)
-        self.assertEqual(entries[0]["hooks"][0]["command"], "new-hook claude")
+    def test_wrong_typed_event_is_preserved(self):
+        for agent in ("claude", "codex"):
+            with self.subTest(agent=agent):
+                path = self.write_json(agent + ".json", {"hooks": {"PreToolUse": {"foo": 1}}})
+                original = self.read_text(path)
+                with self.assertRaisesRegex(ValueError, "PreToolUse"):
+                    if agent == "claude":
+                        hooks.install_claude(path, self.claude_snippet())
+                    else:
+                        hooks.install_codex(path, ROOT / "hooks/codex/hooks.json.template", HOOK)
+                self.assertEqual(self.read_text(path), original)
+                self.assertFalse(os.path.exists(path + ".bak-agentbridge"))
+
+    def test_custom_hook_names_survive_install_and_uninstall(self):
+        for agent in ("claude", "codex"):
+            commands = [prefix + "agentbridge-hook " + agent for prefix in
+                        ("", "./custom/", "/other/.agentbridge/bin/")]
+            path = self.write_json(agent + ".json", {"hooks": {"Stop": [group(*commands)]}})
+            if agent == "claude":
+                hooks.install_claude(path, ROOT / "hooks/claude/settings.hooks.json")
+            else:
+                hooks.install_codex(path, ROOT / "hooks/codex/hooks.json.template", HOOK)
+            self.assertIn(group(*commands), self.read_json(path)["hooks"]["Stop"])
+            hooks.remove_json_hooks(path, agent)
+            self.assertEqual(self.read_json(path)["hooks"]["Stop"], [group(*commands)])
+        original = stop_table("./custom/agentbridge-hook codex")
+        config = self.write_text("config.toml", original)
+        for target in (HOOK, None):
+            self.assertEqual(hooks.migrate_codex_config_toml(config, target), set())
+            self.assertEqual(self.read_text(config), original)
 
     def test_existing_mode_is_preserved(self):
         path = self.write_json("settings.json", {}, mode=0o600)
@@ -106,7 +128,7 @@ class InstallerTests(unittest.TestCase):
                     {"hooks": [{"type": "command",
                                 "command": "/usr/bin/python3 ~/.agentbridge/hooks/agentbridge-hook.py codex"}]},
                     {"hooks": [{"type": "command",
-                                "command": "old/agentbridge-hook codex"}]},
+                                "command": "$HOME/.agentbridge/bin/agentbridge-hook codex"}]},
                     {"hooks": [{"type": "command", "command": "user-hook"}]},
                 ]
             }
@@ -116,13 +138,13 @@ class InstallerTests(unittest.TestCase):
                 "Stop": [{"hooks": [{"type": "command", "command": "@@HOOK_PATH@@ codex"}]}]
             }
         }))
-        quiet(hooks.install_codex, path, template, "new/agentbridge-hook")
+        quiet(hooks.install_codex, path, template, HOOK)
         entries = self.read_json(path)["hooks"]["Stop"]
         commands = [entry["hooks"][0]["command"] for entry in entries]
         self.assertNotIn("/usr/bin/python3 ~/.agentbridge/hooks/agentbridge-hook.py codex", commands)
-        self.assertNotIn("old/agentbridge-hook codex", commands)
+        self.assertNotIn("$HOME/.agentbridge/bin/agentbridge-hook codex", commands)
         self.assertIn("user-hook", commands)
-        self.assertIn("new/agentbridge-hook codex", commands)
+        self.assertIn(HOOK + " codex", commands)
 
     def test_config_migration_backs_up_and_rewrites(self):
         original = ('[[hooks.Stop]]\n'
@@ -142,7 +164,7 @@ class InstallerTests(unittest.TestCase):
         path = self.write_json("hooks.json", {
             "hooks": {
                 "Stop": [
-                    {"hooks": [{"type": "command", "command": "agentbridge-hook codex"}]},
+                    {"hooks": [{"type": "command", "command": HOOK + " codex"}]},
                     {"hooks": [{"type": "command", "command": "user-hook"}]},
                 ]
             }
