@@ -32,7 +32,6 @@ final class StateFileWatcher {
         queue.async { [weak self] in
             guard let self else { return }
             self.isRunning = true
-            self.reload()
             self.arm()
         }
     }
@@ -79,11 +78,8 @@ final class StateFileWatcher {
             eventMask: [.write, .delete, .rename, .extend, .attrib, .link],
             queue: queue
         )
-        src.setEventHandler { [weak self] in
-            guard let self else { return }
-            self.reload()
-            self.arm()
-        }
+        src.setEventHandler { [weak self] in self?.arm() }
+        src.setRegistrationHandler { [weak self] in self?.reload() }
         src.setCancelHandler {
             close(newFD)
         }

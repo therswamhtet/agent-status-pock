@@ -49,7 +49,7 @@ public final class UsageMonitor: @unchecked Sendable {
 
     private let stateQueue = DispatchQueue(label: "com.touchbar.agentbridge.usage")
     private var timer: DispatchSourceTimer?
-    private var lastLiveAttempt: TimeInterval = 0
+    private var lastLiveAttempt: TimeInterval?
 
     /// How often the local snapshot is re-read.
     private let scanInterval: TimeInterval = 120
@@ -70,14 +70,14 @@ public final class UsageMonitor: @unchecked Sendable {
     public func start() {
         stateQueue.async { [weak self] in
             guard let self else { return }
-            self.refresh(forceLive: true)
+            self.refresh()
             let timer = DispatchSource.makeTimerSource(queue: self.stateQueue)
             timer.schedule(
                 deadline: .now() + self.scanInterval,
                 repeating: self.scanInterval,
                 leeway: .seconds(5)
             )
-            timer.setEventHandler { [weak self] in self?.refresh(forceLive: false) }
+            timer.setEventHandler { [weak self] in self?.refresh() }
             timer.resume()
             self.timer = timer
         }
@@ -96,22 +96,25 @@ public final class UsageMonitor: @unchecked Sendable {
 
     // MARK: Refresh
 
-    private func refresh(forceLive: Bool) {
+    func beginLiveAttempt(at now: TimeInterval) -> Bool {
+        guard enabled else { return false }
+        if let lastLiveAttempt, now - lastLiveAttempt < liveInterval { return false }
+        lastLiveAttempt = now
+        return true
+    }
+
+    private func refresh() {
         guard enabled else {
             lock.lock()
             cached = nil
             lock.unlock()
-            lastLiveAttempt = 0
             return
         }
         let now = Date().timeIntervalSince1970
 
-        if forceLive || now - lastLiveAttempt >= liveInterval {
-            lastLiveAttempt = now
-            if let live = queryLive() {
-                store(live)
-                return
-            }
+        if beginLiveAttempt(at: now), let live = queryLive() {
+            store(live)
+            return
         }
         let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex/sessions")
         if enabled, let recorded = readSessionSnapshot(in: root, now: Date()) {

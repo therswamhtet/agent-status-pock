@@ -140,7 +140,9 @@ or use the setting below. A query already in progress may finish.
 The optional **Agent Stack (for T3 Code)** Pock widget shows the working agents
 in T3 Code, including delegated and provider-native subagents. Each working
 provider logo shimmers; an agent asking for your input shows an amber marker
-and stops shimmering. Tap the widget to cycle through agents and tasks.
+and stops shimmering. An amber overflow count means a hidden agent also
+needs input. Tap to cycle through agents and tasks. The selected agent
+stays selected across updates while it remains in the stack.
 
 Install this project, start T3 Code on the same Mac, then run:
 

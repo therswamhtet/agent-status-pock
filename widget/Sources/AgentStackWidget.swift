@@ -2,26 +2,31 @@ import AppKit
 import PockKit
 import QuartzCore
 
-private struct T3Worker: Decodable {
+struct T3Worker: Decodable {
     let id: String
     let provider: String
     let title: String
     let status: String
+    var working: Bool { ["preparing", "starting", "running"].contains(status) }
 }
 
-private struct T3Group: Decodable {
+struct T3Group: Decodable {
     let parentTitle: String
     let agents: [T3Worker]
 }
 
-private struct T3StackState: Decodable {
+struct T3StackState: Decodable {
     let connected: Bool
     let updatedAt: TimeInterval
     let groups: [T3Group]
 }
 
-private enum StackPrefs {
+enum StackPrefs {
+    #if RENDER_TEST
+    static let domain = "com.touchbar.agentstack.test.\(UUID().uuidString)"
+    #else
     static let domain = "com.touchbar.agentstack"
+    #endif
     static let changed = Notification.Name("AgentStackPreferencesChanged")
     static var defaults: UserDefaults { UserDefaults(suiteName: domain) ?? .standard }
     static var visible: Bool { defaults.object(forKey: "visible") == nil || defaults.bool(forKey: "visible") }
@@ -78,13 +83,12 @@ private final class WorkerIconView: NSView {
             ?? NSImage(systemSymbolName: "sparkles", accessibilityDescription: worker.provider)
         base.image = icon
         bright.image = icon
-        let working = ["preparing", "starting", "running"].contains(worker.status)
-        bright.isHidden = !working
+        bright.isHidden = !worker.working
         dot.isHidden = worker.status != "asking"
         dot.layer?.backgroundColor = NSColor.systemOrange.cgColor
         base.alphaValue = worker.status == "waiting" || worker.status == "queued" ? 0.55 : 1
         sweep.removeAnimation(forKey: "logoSweep")
-        if working {
+        if worker.working {
             let animation = CABasicAnimation(keyPath: "position.x")
             animation.fromValue = -22
             animation.toValue = 44
@@ -96,7 +100,7 @@ private final class WorkerIconView: NSView {
     }
 }
 
-private final class AgentStackView: NSView {
+final class AgentStackView: NSView {
     private let heading = NSTextField(labelWithString: "T3")
     private let detail = ShimmerLabel(frame: .zero)
     private let count = NSTextField(labelWithString: "")
@@ -104,6 +108,7 @@ private final class AgentStackView: NSView {
     private var groups: [T3Group] = []
     private var groupIndex = 0
     private var workerIndex = 0
+    private var selectedID: String?
     private var connected = false
 
     override init(frame frameRect: NSRect) {
@@ -141,8 +146,16 @@ private final class AgentStackView: NSView {
     func apply(_ state: T3StackState?) {
         connected = state?.connected == true && Date().timeIntervalSince1970 - (state?.updatedAt ?? 0) < 15
         groups = connected ? state?.groups ?? [] : []
-        groupIndex = min(groupIndex, max(groups.count - 1, 0))
-        workerIndex = 0
+        if let selectedID,
+           let group = groups.firstIndex(where: { $0.agents.contains { $0.id == selectedID } }),
+           let worker = groups[group].agents.firstIndex(where: { $0.id == selectedID }) {
+            groupIndex = group
+            workerIndex = worker
+        } else {
+            selectedID = nil
+            groupIndex = 0
+            workerIndex = 0
+        }
         render()
     }
 
@@ -153,6 +166,7 @@ private final class AgentStackView: NSView {
             workerIndex = 0
             groupIndex = (groupIndex + 1) % groups.count
         }
+        selectedID = groups[groupIndex].agents.isEmpty ? nil : groups[groupIndex].agents[workerIndex].id
         render()
     }
 
@@ -184,21 +198,24 @@ private final class AgentStackView: NSView {
             return
         }
         let workers = groups[groupIndex].agents
+        let limit = StackPrefs.iconLimit
         for (index, icon) in icons.enumerated() {
-            icon.isHidden = index >= min(workers.count, StackPrefs.iconLimit)
+            icon.isHidden = index >= min(workers.count, limit)
             if !icon.isHidden { icon.show(workers[index]) }
         }
-        count.stringValue = workers.count > StackPrefs.iconLimit ? "+\(workers.count - StackPrefs.iconLimit)" : ""
+        let overflow = workers.dropFirst(limit)
+        count.stringValue = overflow.isEmpty ? "" : "+\(overflow.count)"
+        count.textColor = overflow.contains { $0.status == "asking" } ? .systemOrange : .secondaryLabelColor
         let worker = workers[min(workerIndex, workers.count - 1)]
         if worker.status == "asking" {
             detail.text = "Asking for your input"
-        } else if ["preparing", "starting", "running"].contains(worker.status) {
+        } else if worker.working {
             detail.text = "\(worker.provider.capitalized): \(worker.title)"
         } else {
             detail.text = "\(worker.provider.capitalized) · \(worker.status.capitalized)"
         }
         detail.textColor = worker.status == "asking" ? .systemOrange : .white
-        detail.setShimmering(["preparing", "starting", "running"].contains(worker.status))
+        detail.setShimmering(worker.working)
         toolTip = "\(groups[groupIndex].parentTitle): \(worker.title)"
         needsLayout = true
     }
@@ -225,6 +242,7 @@ public final class AgentStackWidget: NSObject, PKWidget {
 
     @objc public func viewWillAppear() {
         readState()
+        guard timer == nil else { return }
         let timer = Timer(timeInterval: 5, repeats: true) { [weak self] _ in self?.readState() }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
