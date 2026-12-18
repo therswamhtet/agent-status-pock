@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read T3 Code's local, read-only MCP thread list for the Agent Stack widget."""
 
+import hashlib
 import json
 import os
 import tempfile
@@ -26,10 +27,11 @@ def local_url(value):
 
 
 def provider_of(thread):
-    text = " ".join(str(thread.get(key, "")) for key in ("providerInstanceId", "model")).lower()
-    for name in PROVIDERS:
-        if name in text:
-            return {"cursor": "grok"}.get(name, name)
+    for key in ("providerInstanceId", "model"):
+        text = str(thread.get(key, "")).lower()
+        for name in PROVIDERS:
+            if text == name or text.startswith((name + "-", name + ":", name + "/")):
+                return "grok" if name == "cursor" else name
     return "other"
 
 
@@ -61,7 +63,7 @@ def summarize(threads):
         parent_id = root.get("threadId")
         group = groups.setdefault(parent_id, {"parentTitle": str(root.get("title") or "T3 Code task")[:80], "agents": [], "updatedAt": ""})
         group["agents"].append({
-            "id": str(thread.get("threadId") or "")[:100],
+            "id": hashlib.sha256(thread["threadId"].encode()).hexdigest()[:24],
             "provider": provider_of(thread),
             "title": str(thread.get("title") or "Agent")[:55],
             "status": status,

@@ -46,7 +46,11 @@ final class BridgeClient {
 // MARK: - Shared preferences
 
 enum AgentPrefs {
+    #if RENDER_TEST
+    static let suiteName = "com.touchbar.agentstatus.test.\(UUID().uuidString)"
+    #else
     static let suiteName = "com.touchbar.agentstatus"
+    #endif
     static let changedNotification = Notification.Name("AgentTouchBarPreferencesChanged")
 
     static var defaults: UserDefaults {

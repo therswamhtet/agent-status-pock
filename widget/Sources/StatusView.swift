@@ -39,6 +39,7 @@ final class StatusView: NSView {
 
     // MARK: State
 
+    private var latestAgents: [AgentSnapshot] = []
     private var activeAgents: [AgentSnapshot] = []
     private var usage: UsageInfo?
     private var memory: MemoryInfo?
@@ -195,7 +196,20 @@ final class StatusView: NSView {
         self.usage = usage
         self.memory = memory
         self.cpuPercent = cpuPercent
-        activeAgents = agents.filter { $0.lastActive > 0 }
+        latestAgents = agents
+        refreshPreferences()
+    }
+
+    func refreshPreferences() {
+        let previous = activeAgents.isEmpty ? nil : activeAgents[selectedIndex].agent
+        activeAgents = latestAgents.filter { $0.lastActive > 0 && AgentPrefs.isAgentEnabled($0.agent.rawValue) }
+        if let previous, let index = activeAgents.firstIndex(where: { $0.agent == previous }) {
+            selectedIndex = index
+        } else {
+            selectedIndex = 0
+            pinned = false
+            pinnedSince = nil
+        }
 
         refreshUsage()
         refreshMemory()
@@ -207,18 +221,7 @@ final class StatusView: NSView {
         if !pinned || activeAgents.isEmpty {
             selectedIndex = displayedAgentIndex()
         }
-        selectedIndex = min(selectedIndex, max(activeAgents.count - 1, 0))
-
         updateIdlePresentation()
-        refresh()
-        needsLayout = true
-    }
-
-    /// Re-render cached state as soon as a Pock preference changes.
-    func refreshPreferences() {
-        updateIdlePresentation()
-        refreshUsage()
-        refreshMemory()
         refresh()
         needsLayout = true
     }

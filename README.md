@@ -140,7 +140,9 @@ or use the setting below. A query already in progress may finish.
 The optional **Agent Stack (for T3 Code)** Pock widget shows the working agents
 in T3 Code, including delegated and provider-native subagents. Each working
 provider logo shimmers; an agent asking for your input shows an amber marker
-and stops shimmering. Tap the widget to cycle through agents and tasks.
+and stops shimmering. An amber overflow count means a hidden agent also
+needs input. Tap to cycle through agents and tasks. The selected agent
+stays selected across updates while it remains in the stack.
 
 Install this project, start T3 Code on the same Mac, then run:
 
@@ -156,10 +158,11 @@ server's state file when that command is unavailable.
 
 This grants only T3 Code's `orchestration:read` permission for 30 days.
 The connection accepts a loopback T3 Code server only. The bridge stores
-its credential in `~/.agentbridge/t3.json` with mode 0600 and writes only
-short thread titles, provider names, and statuses to the local widget state
-file. Uninstalling revokes the T3 Code session when the `t3` command is
-available. Run the setup again after the credential expires. In Pock's Manage
+its credential in `~/.agentbridge/t3.json` with mode 0600. The local widget
+state contains short titles, provider names, statuses, hashed thread IDs for
+selection, connection status and the last update time. Renewal and uninstall
+try to revoke the previous session and warn if you need to revoke it in T3
+Code yourself. Run the setup again after the credential expires. In Pock's Manage
 Widgets, select Agent Stack to choose whether it appears and how many logos
 to show. This is an unofficial companion, not affiliated with T3 Code.
 

@@ -14,10 +14,13 @@ launchctl bootout "gui/$(id -u)" "$PLIST" 2>/dev/null || true
 launchctl bootout "gui/$(id -u)" "$T3_PLIST" 2>/dev/null || true
 rm -f "$PLIST"
 rm -f "$T3_PLIST"
-if command -v t3 >/dev/null 2>&1 && [[ -f "$HOME/.agentbridge/t3.json" ]]; then
+if [[ -f "$HOME/.agentbridge/t3.json" ]]; then
+    source "$ROOT/scripts/t3-cli.sh"
     T3_SESSION_ID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("sessionId",""))' "$HOME/.agentbridge/t3.json" 2>/dev/null || true)"
     if [[ -n "$T3_SESSION_ID" ]]; then
-        t3 auth session revoke "$T3_SESSION_ID" >/dev/null 2>&1 || true
+        revoke_t3_session "$T3_SESSION_ID"
+    else
+        echo "Could not read the Agent Stack session ID. Revoke the session in T3 Code." >&2
     fi
 fi
 

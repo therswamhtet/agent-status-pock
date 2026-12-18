@@ -72,9 +72,13 @@ final class UsageInfoTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         let monitor = UsageMonitor(preferences: defaults)
         XCTAssertTrue(monitor.enabled)
+        XCTAssertTrue(monitor.beginLiveAttempt(at: 0))
         defaults.set(false, forKey: "usageEnabled")
         XCTAssertFalse(monitor.enabled)
+        XCTAssertFalse(monitor.beginLiveAttempt(at: 120))
         defaults.set(true, forKey: "usageEnabled")
         XCTAssertTrue(monitor.enabled)
+        XCTAssertFalse(monitor.beginLiveAttempt(at: 599))
+        XCTAssertTrue(monitor.beginLiveAttempt(at: 600))
     }
 }

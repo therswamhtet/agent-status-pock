@@ -42,7 +42,7 @@ test: unit bridge widget watcher-test installer-test
 	echo "swift hook: OK"
 	@cd widget && swiftc -o dist/smoke-test tests/smoke.swift && ./dist/smoke-test
 	@cd widget && ./dist/smoke-test AgentStack.pock
-	@cd widget && swiftc -parse-as-library -o dist/render-test tests/render.swift ../SharedModels/Sources/AgentBridgeModels/Models.swift Sources/*.swift -I dist -L dist/lib -lPockKit -Xlinker -rpath -Xlinker "$$PWD/dist/lib" && ./dist/render-test
+	@cd widget && swiftc -D RENDER_TEST -parse-as-library -o dist/render-test tests/render.swift ../SharedModels/Sources/AgentBridgeModels/Models.swift Sources/*.swift -I dist -L dist/lib -lPockKit -Xlinker -rpath -Xlinker "$$PWD/dist/lib" && ./dist/render-test
 
 install:
 	./install.sh

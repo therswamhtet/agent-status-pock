@@ -40,7 +40,16 @@ struct WatcherTest {
 
         let expected = 5  // initial reload + four writes
         print("watcher updates: \(received) (expected at least \(expected))")
+        try! FileManager.default.removeItem(atPath: path)
+        var recovered = false
+        let lateWatcher = StateFileWatcher(path: path)
+        lateWatcher.onState = { state in recovered = state.agents.first?.lastActive == 5 }
+        lateWatcher.start()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { writeState(5) }
+        RunLoop.current.run(until: Date().addingTimeInterval(2.0))
+        lateWatcher.stop()
+        print("watcher recovered without a second write: \(recovered)")
         try? FileManager.default.removeItem(at: directory)
-        exit(received >= expected ? 0 : 1)
+        exit(received >= expected && recovered ? 0 : 1)
     }
 }

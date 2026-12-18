@@ -42,6 +42,7 @@ jobs:
           test -d "$bundle/AgentStack.pock"
           test -f "$bundle/scripts/t3_stack.py"
           test -f "$bundle/scripts/connect-t3.sh"
+          test -f "$bundle/scripts/t3-cli.sh"
           for script in "$bundle/install.sh" "$bundle/uninstall.sh" "$bundle/scripts/install-release.sh"; do
             bash -n "$script"
           done

@@ -1,6 +1,8 @@
 // Render test: compiles the widget sources directly, renders each UI state
-// to PNG. Usage: cd widget && ./build.sh && swiftc -parse-as-library -o dist/render-test \
-//   tests/render.swift Sources/*.swift -I dist -L dist/lib -lPockKit && ./dist/render-test
+// to PNG. Run with make test.
+#if !RENDER_TEST
+#error("Compile with -D RENDER_TEST to isolate widget preferences")
+#endif
 import AppKit
 import Foundation
 
@@ -155,13 +157,8 @@ func assertStableLayout() {
 
 func assertPreferenceChangesHideChips() {
     let defaults = AgentPrefs.defaults
-    let previousMemory = defaults.object(forKey: "memoryEnabled")
-    let previousUsage = defaults.object(forKey: "usageEnabled")
     defer {
-        if let previousMemory { defaults.set(previousMemory, forKey: "memoryEnabled") }
-        else { defaults.removeObject(forKey: "memoryEnabled") }
-        if let previousUsage { defaults.set(previousUsage, forKey: "usageEnabled") }
-        else { defaults.removeObject(forKey: "usageEnabled") }
+        defaults.removePersistentDomain(forName: AgentPrefs.suiteName)
     }
     defaults.set(true, forKey: "memoryEnabled")
     defaults.set(true, forKey: "usageEnabled")
@@ -178,7 +175,64 @@ func assertPreferenceChangesHideChips() {
     defaults.set(false, forKey: "usageEnabled")
     view.refreshPreferences()
     precondition(labels[1].isHidden && labels[2].isHidden, "usage chip did not hide immediately")
+    let agents = [agent(.claude, "Claude", "sparkles", "D97757", .working, "Claude", 110),
+                  agent(.codex, "Codex", "bolt.fill", "10A37F", .working, "Codex", 100)]
+    view.apply(agents: agents)
+    view.cycleSelection()
+    precondition(labels[0].text == "Codex")
+    defaults.set(["codex": false], forKey: "enabledAgents")
+    view.refreshPreferences()
+    precondition(labels[0].text == "Claude")
+    view.apply(agents: agents)
+    precondition(labels[0].text == "Claude")
+    defaults.set(["claude": false], forKey: "enabledAgents")
+    view.refreshPreferences()
+    precondition(labels[0].text == "Codex")
     print("chip preference changes: PASSED")
+}
+
+func assertStackSelection() {
+    let defaults = StackPrefs.defaults
+    defer { defaults.removePersistentDomain(forName: StackPrefs.domain) }
+    defaults.set(2, forKey: "iconLimit")
+    let view = AgentStackView(frame: NSRect(x: 0, y: 0, width: 315, height: 30))
+    let window = NSWindow(contentRect: view.frame, styleMask: .borderless,
+                          backing: .buffered, defer: false)
+    window.contentView = view
+    defer { window.orderOut(nil) }
+    func capture(_ file: String) {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        snapshot(view, width: 315, file: file)
+        precondition(stripLit(file, contentWidth: 315, startFraction: 0.11, endFraction: 0.19) > 40,
+                     "missing provider icon")
+        precondition(stripLit(file, contentWidth: 315, startFraction: 0.51, endFraction: 1.0) > 60,
+                     "missing agent detail")
+    }
+    let workers = ["Review", "Build", "Check"].map {
+        T3Worker(id: $0, provider: "pi", title: $0, status: "asking")
+    }
+    let group = T3Group(parentTitle: "Task", agents: workers)
+    let other = T3Group(parentTitle: "Other", agents: [
+        T3Worker(id: "other", provider: "kiro", title: "Run", status: "running")
+    ])
+    func update(_ groups: [T3Group]) {
+        view.apply(T3StackState(connected: true, updatedAt: Date().timeIntervalSince1970, groups: groups))
+    }
+    update([group, other])
+    let overflow = view.subviews.compactMap { $0 as? NSTextField }.first { $0.stringValue == "+1" }
+    precondition(overflow?.textColor == NSColor.systemOrange)
+    capture("render-stack-asking.png")
+    precondition(stripLit("render-stack-asking.png", contentWidth: 315,
+                          startFraction: 0.42, endFraction: 0.50) > 15, "missing overflow count")
+    view.nextWorker()
+    update([group, other])
+    precondition(view.toolTip == "Task: Build")
+    update([other, T3Group(parentTitle: "Task", agents: [workers[1], workers[0]])])
+    precondition(view.toolTip == "Task: Build")
+    update([other])
+    precondition(view.toolTip == "Other: Run")
+    capture("render-stack-running.png")
+    print("stack selection and overflow: PASSED")
 }
 
 @main
@@ -189,6 +243,7 @@ struct RenderTest {
         }
         assertStableLayout()
         assertPreferenceChangesHideChips()
+        assertStackSelection()
         let statusView = StatusView(frame: NSRect(x: 0, y: 0, width: StatusView.preferredWidth, height: 30))
 
         let window = NSWindow(contentRect: statusView.frame, styleMask: .borderless,

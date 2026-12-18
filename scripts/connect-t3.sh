@@ -3,13 +3,8 @@
 set -euo pipefail
 umask 077
 
-T3_CLI="$(command -v t3 2>/dev/null || true)"
-if [[ -z "$T3_CLI" ]]; then
-    for candidate in "$HOME/.local/bin/t3" "$HOME/bin/t3" /opt/homebrew/bin/t3 /usr/local/bin/t3; do
-        if [[ -x "$candidate" ]]; then T3_CLI="$candidate"; break; fi
-    done
-fi
-if [[ -z "$T3_CLI" ]]; then
+source "$(dirname "$0")/t3-cli.sh"
+if ! T3_CLI="$(find_t3_cli)"; then
     echo "T3 Code is installed, but its t3 command is unavailable to Terminal." >&2
     echo "In T3 Code, open Settings → About → t3 command, choose Install/Add to PATH," >&2
     echo "then open a new Terminal window and run this setup again." >&2
@@ -77,7 +72,7 @@ print(old)
 ')"
 unset SESSION_JSON
 if [[ -n "$OLD_SESSION_ID" ]]; then
-    "$T3_CLI" auth session revoke "$OLD_SESSION_ID" >/dev/null 2>&1 || true
+    revoke_t3_session "$OLD_SESSION_ID"
 fi
 PLIST="$HOME/Library/LaunchAgents/com.touchbar.agentbridge.t3.plist"
 mkdir -p "$HOME/Library/LaunchAgents"
